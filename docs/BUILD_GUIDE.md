@@ -13,4 +13,4 @@ rustup toolchain install stable --profile minimal
 
 소스 실행은 `.venv\Scripts\python.exe main.py`로 시작한다. 설치 파일과 같은 고정 패키지 버전을 사용한다. `DASketch.exe --check`는 번들 데이터, Rust·SKP·DWG 의존성 및 기본 확장 import를 검사한다. 디버깅할 때는 콘솔에서 표준 출력과 오류를 파일에 기록한다.
 
-Windows 수동 빌드는 Actions의 `DASketch Windows`를 `workflow_dispatch`로 실행해도 된다. 테스트 성공 후 생성된 `dasketch-windows-x64-local-test` 아티팩트를 받을 수 있다. 서명과 초안은 [배포 지침](RELEASE_GUIDE.md)에 연결된다.
+Actions의 `DASketch Windows`를 수동으로 실행하면 테스트를 시작한다. 설치 파일도 만들려면 `build_installer`를 선택한다. 테스트 성공 후 생성된 `dasketch-windows-x64-local-test` 아티팩트를 받을 수 있다. 서명과 초안은 [배포 지침](RELEASE_GUIDE.md)에 연결된다.
