@@ -18,8 +18,8 @@ try {
     if ($LASTEXITCODE) { throw 'Cannot read git commit' }
     if (git status --porcelain) { throw 'The corresponding work tree must be clean' }
     $setup = (Resolve-Path "dist/installers/DASketch_Setup_$version.exe").Path
-    if ((Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ne "$version.0" -and
-        (Get-Item -LiteralPath $setup).VersionInfo.ProductVersion -ne $version) { throw 'Setup version mismatch' }
+    $setupVersion = ([string](Get-Item -LiteralPath $setup).VersionInfo.ProductVersion).Trim()
+    if ($setupVersion -notin @($version, "$version.0")) { throw 'Setup version mismatch' }
     $hash = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
     $signers = & $pythonExe -c 'from core.windows_update import trusted_signers; print(",".join(trusted_signers()))'
     if ($LASTEXITCODE -or -not $signers) { throw 'DASketch release signer is not configured' }
