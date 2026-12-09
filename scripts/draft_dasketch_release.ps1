@@ -35,6 +35,8 @@ try {
     if ($LASTEXITCODE -or -not $assetName) { throw 'Could not determine the update asset name' }
     $updateAsset = Join-Path $stage $assetName
     Copy-Item -LiteralPath $setup -Destination $updateAsset
+    $libiconvAsset = Join-Path $stage 'libiconv-1.18.tar.gz'
+    if ($libiconv -ne $libiconvAsset) { Copy-Item -LiteralPath $libiconv -Destination $libiconvAsset }
     $archive = Join-Path $stage "DASketch_Source_$version.zip"
     git archive --format=zip --prefix="DASketch-$version/" --output=$archive $head
     if ($LASTEXITCODE) { throw 'Corresponding source archiving failed' }
@@ -46,7 +48,7 @@ try {
     if ((Get-FileHash -LiteralPath $libredwg).Hash -ne 'fa24ad4798fcb68ac3432bc6658f037a58d094bde764fa2ca32d86a25266b48d') {
         throw 'LibreDWG source SHA-256 mismatch'
     }
-    $sourceAssets = @($archive, $libredwg, $libiconv) + @($AdditionalSourceArchives | ForEach-Object { (Resolve-Path $_).Path })
+    $sourceAssets = @($archive, $libredwg, $libiconvAsset) + @($AdditionalSourceArchives | ForEach-Object { (Resolve-Path $_).Path })
     $assets = @($updateAsset) + $sourceAssets
     $sums = Join-Path $stage 'SHA256SUMS.txt'
     $assets | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_).Hash.ToLowerInvariant(), (Split-Path -Leaf $_) } |
