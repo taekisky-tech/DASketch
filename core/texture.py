@@ -22,6 +22,8 @@ files.
 """
 from __future__ import annotations
 
+from core.brand import APP_NAME
+
 from dataclasses import dataclass
 import re
 from pathlib import Path
@@ -54,7 +56,7 @@ def texture_cache_root() -> Path:
     except Exception:  # noqa: BLE001 — no Qt paths (headless odd env): use $HOME
         base = ""
     root = Path(base) if base else Path.home() / ".local" / "share"
-    return root / "IngeTrazo" / "textures"
+    return root / APP_NAME / "textures"
 
 
 def texture_cache_stats() -> tuple[int, int]:

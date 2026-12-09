@@ -178,12 +178,9 @@ def test_every_python_https_call_uses_the_context():
 
 
 def test_the_windows_build_ships_truststore():
-    """The Windows build installs its packages by hand, not from
-    requirements.txt: without truststore there, the frozen app falls back
-    to Python's own store and #783 comes back without a word."""
+    """The pinned Windows dependencies and the frozen bundle both include truststore."""
     root = Path(__file__).resolve().parent.parent
-    workflow = (root / ".github/workflows/build-windows.yml").read_text(
-        encoding="utf-8")
+    requirements = (root / "requirements-windows.lock").read_text(encoding="utf-8")
     spec = (root / "ingetrazo.spec").read_text(encoding="utf-8")
-    assert "truststore" in workflow
+    assert any(line.startswith("truststore==") for line in requirements.splitlines())
     assert "'truststore'" in spec

@@ -51,7 +51,7 @@ test that fails without the fix.
 
 ## Folder layout
 
-See [docs/architecture.md](docs/architecture.md) for a tour. Briefly:
+See [the upstream architecture guide](docs/upstream-architecture.md) for a tour. Briefly:
 
 - `core/` — the engine: shared-vertex mesh, scene, camera, snapping,
   topology, undo/history (`Command`), BIM tagging, i18n, plugin discovery.

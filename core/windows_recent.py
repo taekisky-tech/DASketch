@@ -16,7 +16,7 @@ from pathlib import Path
 from uuid import UUID
 
 # Stable across upgrades; must match the installer's shortcut/ProgID properties.
-APP_ID = "IngeTrazo.IngeTrazo"
+APP_ID = "DASketch.DASketch"
 _active_app_id: str | None = None
 _log = logging.getLogger(__name__)
 

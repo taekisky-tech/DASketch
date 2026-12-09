@@ -40,7 +40,12 @@
 // {78547A98-072B-4C96-98A2-EFE80F7C48FA} — never change it: the installer
 // registers this CLSID, and an upgrade must find the same one.
 static const CLSID CLSID_IgzThumbnailProvider = {
+#ifdef DASKETCH_THUMBNAIL
+    // DASketch registers its own COM class so both installers can coexist.
+    0x07f7a9d2, 0x3b5b, 0x4403, {0x8c, 0x15, 0xb7, 0x78, 0xde, 0xab, 0x27, 0xb3}};
+#else
     0x78547a98, 0x072b, 0x4c96, {0x98, 0xa2, 0xef, 0xe8, 0x0f, 0x7c, 0x48, 0xfa}};
+#endif
 
 static long g_objects = 0;
 static long g_locks = 0;

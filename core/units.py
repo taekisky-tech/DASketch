@@ -344,6 +344,7 @@ def unit_setting(key: str, settings: dict | None = None):
 #: QSettings key of the units a NEW document starts with (issue #121: «I
 #: model every part in millimetres» — the unit was lost with each new file).
 NEW_DOCUMENT_KEY = "units/new_document"
+NEW_DOCUMENT_UNITS = {"length": "mm", "precision": 2, "area": "m2", "volume": "m3"}
 
 
 def new_document_units() -> dict:
@@ -356,9 +357,11 @@ def new_document_units() -> dict:
     from PySide6.QtCore import QSettings
     try:
         raw = QSettings().value(NEW_DOCUMENT_KEY)
-        return model_units_of({"units": json.loads(raw)} if raw else {})
+        if raw:
+            return model_units_of({"units": json.loads(raw)})
+        return dict(NEW_DOCUMENT_UNITS)
     except (TypeError, ValueError):
-        return dict(DEFAULT_MODEL_UNITS)
+        return dict(NEW_DOCUMENT_UNITS)
 
 
 def remember_new_document_units(units: dict) -> None:

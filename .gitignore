@@ -7,12 +7,15 @@ __pycache__/
 # Virtual environments
 venv/
 .venv/
+/.local-toolchain/
 env/
 ENV/
 
 # Build artifacts
 build/
 dist/
+target/
+.pytest_cache/
 *.egg-info/
 # PyInstaller (ingetrazo.spec is versioned deliberately)
 !ingetrazo.spec

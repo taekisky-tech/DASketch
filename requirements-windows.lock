@@ -1,0 +1,30 @@
+# CPython 3.12 x64. The Rust wheel is built from rust/ingetrazo_core/Cargo.lock.
+altgraph==0.17.5
+colorama==0.4.6
+defusedxml==0.7.1
+ezdxf==1.4.5
+fonttools==4.69.1
+iniconfig==2.3.1
+manifold3d==3.5.5
+mapbox-earcut==2.1.0
+maturin==1.16.0
+numpy==2.5.5
+openskp @ git+https://github.com/iamahsanmehmood/openskp@1d8c759a0a2a1313a9f7dc66b0e0fee0a46dba72#subdirectory=packages/python
+packaging==26.4
+pefile==2024.8.26
+pluggy==1.7.0
+pygments==2.21.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pyparsing==3.3.3
+pyside6==6.11.3
+pyside6-addons==6.11.3
+pyside6-essentials==6.11.3
+pytest==9.1.1
+pywin32-ctypes==0.2.3
+setuptools==84.2.1
+shapely==2.2.0
+shiboken6==6.11.3
+trimesh==5.2.2
+truststore==0.10.5
+typing-extensions==4.16.0

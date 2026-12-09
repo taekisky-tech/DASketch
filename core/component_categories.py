@@ -25,6 +25,8 @@ first, so adding a second category never loses the default one.
 """
 from __future__ import annotations
 
+from core.brand import APP_NAME
+
 import os
 import sqlite3
 import sys
@@ -116,7 +118,7 @@ def default_path() -> Path:
     else:
         base = Path(os.environ.get("XDG_DATA_HOME")
                     or (Path.home() / ".local" / "share"))
-    return base / "ingetrazo" / "component_categories.sqlite"
+    return base / APP_NAME / "component_categories.sqlite"
 
 
 @dataclass(frozen=True)

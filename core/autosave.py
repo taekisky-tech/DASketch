@@ -17,6 +17,8 @@ its mere existence is the "offer to recover" signal.
 """
 from __future__ import annotations
 
+from core.brand import APP_NAME, APP_SLUG
+
 import hashlib
 import os
 import sys
@@ -39,10 +41,10 @@ def _app_data_base() -> Path:
     ``argv[0]`` and a different folder again.
     """
     if sys.platform == "win32" and os.environ.get("APPDATA"):
-        return Path(os.environ["APPDATA"]) / "IngeTrazo" / "IngeTrazo"
+        return Path(os.environ["APPDATA"]) / APP_NAME / APP_NAME
     from PySide6.QtCore import QStandardPaths
     return Path(QStandardPaths.writableLocation(
-        QStandardPaths.AppDataLocation) or str(Path.home() / ".ingetrazo"))
+        QStandardPaths.AppDataLocation) or str(Path.home() / f".{APP_SLUG}"))
 
 
 def autosave_dir() -> Path:

@@ -16,6 +16,8 @@ a default. The risk of a pasted URL is the user's, exactly like QGIS.
 """
 from __future__ import annotations
 
+from core.brand import APP_NAME
+
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -393,5 +395,5 @@ def default_cache_dir() -> Path:
     base = QStandardPaths.writableLocation(
         QStandardPaths.StandardLocation.AppLocalDataLocation)
     if not base:
-        base = str(Path.home() / ".cache" / "ingetrazo")
+        base = str(Path.home() / ".cache" / APP_NAME)
     return Path(base) / "tiles"

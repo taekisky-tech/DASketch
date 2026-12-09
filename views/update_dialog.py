@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Help ▸ Check for Updates…, and the same look once a day at start.
+"""Help ▸ Check for Updates…, and the same look at start.
 
 The look at start never interrupts: it runs off the GUI thread, says nothing
 when up to date or offline, and its window neither blocks the model nor takes
@@ -17,12 +17,13 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QTextBrowser,
     QVBoxLayout,
 )
 
-from core import update_check
+from core import update_check, windows_update
 from core.i18n import tr
 from core.version import __version__
 
@@ -30,8 +31,17 @@ from core.version import __version__
 _RETRY_MS = 5000
 
 
+class _ReleaseNotes(QTextBrowser):
+    def loadResource(self, resource_type, name):  # noqa: N802, Qt API
+        # Release notes may contain images or other externally hosted resources.
+        return None
+
+
 class UpdateDialog(QDialog):
     """A newer version: its notes, and what to do about it."""
+
+    progress_changed = Signal(int)
+    download_finished = Signal(object, str)
 
     def __init__(self, release, parent=None, current: str = __version__):
         super().__init__(parent)
@@ -41,7 +51,7 @@ class UpdateDialog(QDialog):
         self.resize(560, 460)
         col = QVBoxLayout(self)
 
-        title = QLabel(tr("IngeTrazo {version} is available",
+        title = QLabel(tr("DASketch {version} is available",
                           version=release.version))
         font = title.font()
         font.setPointSizeF(font.pointSizeF() * 1.3)
@@ -52,10 +62,20 @@ class UpdateDialog(QDialog):
                                 current=current, date=release.date)))
 
         col.addWidget(QLabel(tr("What's new:")))
-        self.notes = QTextBrowser()
-        self.notes.setOpenExternalLinks(True)
+        self.notes = _ReleaseNotes()
+        self.notes.setOpenLinks(False)
         self.notes.setMarkdown(release.notes)
         col.addWidget(self.notes, 1)
+        self.progress = QProgressBar()
+        self.progress.hide()
+        col.addWidget(self.progress)
+        self.signers = windows_update.trusted_signers()
+        self.can_install = bool(release.setup and self.signers and
+                                windows_update.installed_executable())
+        self.downloading = False
+        self.verified_setup = None
+        self.progress_changed.connect(self.progress.setValue)
+        self.download_finished.connect(self._download_finished, Qt.QueuedConnection)
 
         row = QHBoxLayout()
         self.skip_button = QPushButton(tr("Skip This Version"))
@@ -65,7 +85,7 @@ class UpdateDialog(QDialog):
         self.later_button = QPushButton(tr("Remind Me Later"))
         self.later_button.clicked.connect(self.reject)
         row.addWidget(self.later_button)
-        self.download_button = QPushButton(tr("Download"))
+        self.download_button = QPushButton(tr("Update") if self.can_install else tr("View Release"))
         self.download_button.setDefault(True)
         self.download_button.clicked.connect(self._download)
         row.addWidget(self.download_button)
@@ -76,9 +96,68 @@ class UpdateDialog(QDialog):
         self.reject()
 
     def _download(self) -> None:
-        from core.desktop_open import open_url
-        open_url(self.release.url)
-        self.accept()
+        if not self.can_install:
+            from core.desktop_open import open_url
+            open_url(self.release.url)
+            return
+        if self.verified_setup:
+            self._confirm_install()
+            return
+        self.downloading = True
+        for button in (self.skip_button, self.later_button, self.download_button):
+            button.setEnabled(False)
+        self.progress.setValue(0)
+        self.progress.show()
+
+        def download():
+            try:
+                path = windows_update.download_setup(self.release.setup, self.signers, self.progress_changed.emit)
+            except windows_update.UpdateInstallError as exc:
+                path, error = None, str(exc)
+            else:
+                error = ""
+            try:
+                self.download_finished.emit(path, error)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=download, daemon=True).start()
+
+    def reject(self) -> None:
+        if not self.downloading:
+            super().reject()
+
+    @Slot(object, str)
+    def _download_finished(self, path, error: str) -> None:
+        self.downloading = False
+        for button in (self.skip_button, self.later_button, self.download_button):
+            button.setEnabled(True)
+        if error:
+            self.progress.hide()
+            QMessageBox.warning(self, tr("Updates"), tr("The update download could not be verified.") + "\n" + error)
+            return
+        self.verified_setup = path
+        self.download_button.setText(tr("Install now"))
+        self._confirm_install()
+
+    def _confirm_install(self) -> None:
+        answer = QMessageBox.question(
+            self, tr("Updates"), tr("Close DASketch and install the verified update now?"),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            worker = windows_update.prepare_install(self.verified_setup, self.release.setup,
+                                                    self.signers, self.release.version)
+        except windows_update.UpdateInstallError as exc:
+            QMessageBox.warning(self, tr("Updates"), str(exc))
+            return
+        self.hide()
+        if not self.parentWidget().close():
+            worker.terminate()
+            self.show()
+            return
+        (self.verified_setup.parent / "install.ready").touch()
 
 
 class _Check(QObject):
@@ -117,6 +196,11 @@ class _Check(QObject):
                     "connection and try again."))
             return
         update_check.mark_checked(settings)
+        if not release.version:
+            if not self.quiet:
+                QMessageBox.information(self.window, tr("Updates"),
+                                        tr("No stable DASketch release is published yet."))
+            return
         if not update_check.is_newer(release.version, self.current):
             if not self.quiet:
                 QMessageBox.information(self.window, tr("Updates"), tr(
@@ -135,6 +219,8 @@ def show_release(window, release, quiet: bool, current: str = __version__) -> No
         return
     old = getattr(window, "_update_dialog", None)
     if old is not None:
+        if old.downloading:
+            return
         old.close()
         old.deleteLater()
     dialog = UpdateDialog(release, window, current)
@@ -145,7 +231,7 @@ def show_release(window, release, quiet: bool, current: str = __version__) -> No
 
 
 def start_check(window, quiet: bool, fetch=None, current: str = __version__) -> None:
-    """``quiet``: the look at start, subject to Preferences and once a day."""
+    """``quiet``: the look at start, subject to Preferences."""
     if quiet and not update_check.should_check_at_start(QSettings()):
         return
     _Check(window, quiet, current).run(fetch or update_check.fetch_latest)

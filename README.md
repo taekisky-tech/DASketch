@@ -1,4 +1,15 @@
-# IngeTrazo
+# DASketch
+
+DASketch는 IngeTrazo의 모델링 엔진을 사용하는 Windows 10/11 x64용 3D 모델링 프로그램입니다. 첫 버전은 `1.0.0`입니다. 한국어와 mm·m²·m³를 기본으로 사용하며, 기존 `.igz` 파일과 확장 API를 사용합니다.
+
+로컬 설치 파일 `dist/installers/DASketch_Setup_1.0.0.exe`를 실행하고 완료 후 시작 메뉴 또는 바탕화면에서 DASketch를 엽니다. 일반 설치에는 Python이 필요 없습니다. 소스에서 실행하려면 [빌드 가이드](docs/BUILD_GUIDE.md)를 참고하세요.
+
+- [개발 현황](docs/PROJECT_STATUS.md)
+- [실제 검수 기록](docs/TEST_REPORT.md)
+- [탱볼 인계](docs/HANDOVER.md)
+- [GPL 라이선스](LICENSE)와 [원본 저작권자](AUTHORS)
+
+## IngeTrazo 원본 README
 
 [Bahasa Indonesia](README.id.md) · [Español](#en-español)
 

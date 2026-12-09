@@ -17,17 +17,17 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
+from core.brand import PROJECT_URL, REPOSITORY
 from core.version import USER_AGENT, __version__
+from core.windows_update import SetupAsset, release_asset
 
-LATEST_API = "https://api.github.com/repos/ingelibre/ingetrazo/releases/latest"
-RELEASES_PAGE = "https://github.com/ingelibre/ingetrazo/releases"
+LATEST_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
+RELEASES_PAGE = f"{PROJECT_URL}/releases"
 
 KEY_AUTO = "updates/check_at_start"
 KEY_LAST = "updates/last_check"
 KEY_SKIPPED = "updates/skipped_version"
 
-#: At most one look a day: it is a courtesy, and GitHub limits anonymous calls.
-MIN_SECONDS_BETWEEN_CHECKS = 24 * 3600
 TIMEOUT = 8.0
 _MAX_BYTES = 2_000_000
 
@@ -42,6 +42,7 @@ class Release:
     date: str
     notes: str
     url: str
+    setup: SetupAsset | None = None
 
 
 def parse_version(text: str) -> tuple[int, ...]:
@@ -66,16 +67,19 @@ def parse_release(payload: dict) -> Release:
         tag = payload["tag_name"]
     except (KeyError, TypeError) as exc:
         raise UpdateCheckError("no tag in the answer") from exc
-    version = str(tag).lstrip("v")
-    if not parse_version(version):
+    if payload.get("draft") or payload.get("prerelease"):
+        raise UpdateCheckError("Release is not published as stable")
+    if not isinstance(tag, str) or not parse_version(tag):
         raise UpdateCheckError(f"unreadable version: {tag!r}")
+    version = tag.removeprefix("v")
     url = str(payload.get("html_url") or "")
     if not url.startswith(RELEASES_PAGE + "/"):
         url = RELEASES_PAGE + "/latest"
     return Release(version=version,
                    date=str(payload.get("published_at") or "")[:10],
                    notes=str(payload.get("body") or ""),
-                   url=url)
+                   url=url,
+                   setup=release_asset(version, payload.get("assets")) if tag == f"v{version}" else None)
 
 
 def fetch_latest(timeout: float = TIMEOUT) -> Release:
@@ -89,6 +93,10 @@ def fetch_latest(timeout: float = TIMEOUT) -> Release:
         with urllib.request.urlopen(request, timeout=timeout,
                                     context=https_context()) as response:
             raw = response.read(_MAX_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return Release("", "", "", RELEASES_PAGE)
+        raise UpdateCheckError(str(exc)) from exc
     except (urllib.error.URLError, OSError, ValueError) as exc:
         raise UpdateCheckError(str(exc)) from exc
     if len(raw) > _MAX_BYTES:
@@ -110,20 +118,10 @@ def auto_enabled(settings) -> bool:
     return str(settings.value(KEY_AUTO, "1")) != "0"
 
 
-def should_check_at_start(settings, now: float | None = None, frozen=None,
-                          environ=None) -> bool:
-    """Only an installed copy looks by itself: a checkout has no release to
-    fall behind. Off in Preferences, no look; a failed look does not count,
-    so the next start tries again."""
+def should_check_at_start(settings, frozen=None, environ=None) -> bool:
+    """Check each packaged launch unless Preferences or its store handles it."""
     frozen = getattr(sys, "frozen", False) if frozen is None else frozen
-    if not frozen or store_managed(environ) or not auto_enabled(settings):
-        return False
-    try:
-        last = float(settings.value(KEY_LAST, 0) or 0)
-    except (TypeError, ValueError):
-        last = 0.0
-    now = time.time() if now is None else now
-    return not 0 <= now - last < MIN_SECONDS_BETWEEN_CHECKS
+    return frozen and not store_managed(environ) and auto_enabled(settings)
 
 
 def mark_checked(settings, now: float | None = None) -> None:

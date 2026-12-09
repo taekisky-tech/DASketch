@@ -1,0 +1,56 @@
+name: DASketch Windows
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install locked dependencies
+        run: python -m pip install -r requirements-windows.lock
+      - name: Test modeling and update behavior
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: >-
+          python scripts/run_windows_tests.py -q tests/test_dasketch_update_asset.py tests/test_update_check.py
+          tests/test_new_document_units.py tests/test_shortcuts.py tests/test_rectangle.py
+          tests/test_pushpull_subtractive.py tests/test_dwg_bridge.py tests/test_dxf_import.py
+          tests/test_openskp_compat.py tests/test_about_copy_info.py tests/test_pushpull_through_notch.py
+          tests/test_windows_recent.py tests/test_vcb_units.py tests/test_autosave.py
+          tests/test_tls_bundle.py
+
+  installer:
+    if: github.event_name == 'workflow_dispatch'
+    needs: tests
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
+      - name: Install locked dependencies
+        run: |
+          uv venv --python 3.12
+          uv pip install --python .venv/Scripts/python.exe -r requirements-windows.lock
+      - name: Prepare Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Build and verify Windows installer
+        run: ./scripts/build_dasketch_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dasketch-windows-x64-local-test
+          path: dist/installers/DASketch_Setup_*.exe*
+          if-no-files-found: error

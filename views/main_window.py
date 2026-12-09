@@ -7,6 +7,8 @@ Save, Save As) onto :mod:`formats.igz`.
 """
 from __future__ import annotations
 
+from core.brand import APP_NAME
+
 from views import prompts as _prompts
 
 import sys
@@ -766,7 +768,7 @@ class MainWindow(QMainWindow):
         # An extension's panel that takes one of the window's keys (#1334).
         _shortcuts.resolve_shortcut_clashes()
         self._activate_tool("select")
-        self._apply_new_document_units()
+        self._apply_new_document_defaults()
         self._insert_scale_figure()
         self._update_title()
 
@@ -2774,12 +2776,12 @@ class MainWindow(QMainWindow):
         if not store_managed():
             updates_action = QAction(tr("Check for Updates…"), self)
             updates_action.setStatusTip(tr(
-                "See whether a newer version of IngeTrazo is out."))
+                "See whether a newer version of DASketch is out."))
             updates_action.triggered.connect(self._on_check_updates)
             help_menu.addAction(updates_action)
-        about_action = QAction(tr("About IngeTrazo"), self)
+        about_action = QAction(tr("About DASketch"), self)
         about_action.setStatusTip(tr(
-            "The version, the authors and the licence of IngeTrazo."))
+            "The DASketch version, authors and licence."))
         about_action.triggered.connect(self._on_about)
         help_menu.addAction(about_action)
         # A letter typed in an open menu searches that menu (Blender 4).
@@ -5044,7 +5046,7 @@ class MainWindow(QMainWindow):
         start_check(self, quiet=False)
 
     def check_updates_quietly(self) -> None:
-        """Once a day at start: see views/update_dialog.py."""
+        """Check at start without interrupting the editor."""
         from views.update_dialog import start_check
         start_check(self, quiet=True)
 
@@ -9538,7 +9540,7 @@ class MainWindow(QMainWindow):
         self.viewport.inference.reset()
         self._forget_coordinate()
         self._reset_camera_home()
-        self._apply_new_document_units()
+        self._apply_new_document_defaults()
         self._insert_scale_figure()
         self.viewport.notify_scene_changed()
         self._sync_style_menu()
@@ -10687,12 +10689,15 @@ class MainWindow(QMainWindow):
         self._start_blank_document()
         self.settle_heap()
 
-    def _apply_new_document_units(self) -> None:
+    def _apply_new_document_defaults(self) -> None:
         """A new, empty document starts in the units chosen for new documents
         in Preferences (#121). Not a change to the document: no version bump,
         so it does not ask to be saved."""
         from core import units as _units
+        from core.style import Style
         _units.apply_units(self.viewport.scene, _units.new_document_units())
+        self.viewport.scene.display_style = Style(sky=False, ground=False,
+                                                 background=(0.91, 0.92, 0.93))
 
     def _on_recover_discarded(self) -> None:
         """Open one of the retired auto-save copies as a NEW, unsaved
@@ -13710,11 +13715,11 @@ class MainWindow(QMainWindow):
 
     def _update_title(self) -> None:
         if self.__dict__.get("_empty_on"):
-            self.setWindowTitle("IngeTrazo")
+            self.setWindowTitle(APP_NAME)
             return
         marker = " *" if self._is_dirty() else ""
         if self._workspace is not None:
-            self.setWindowTitle(f"IngeTrazo — {self._workspace.title()}{marker}")
+            self.setWindowTitle(f"{APP_NAME} — {self._workspace.title()}{marker}")
             return
         if self._current_path is not None:
             name = self._current_path.name
@@ -13722,7 +13727,7 @@ class MainWindow(QMainWindow):
             name = self._import_name
         else:
             name = tr("Untitled")
-        self.setWindowTitle(f"IngeTrazo — {name}{marker}")
+        self.setWindowTitle(f"{APP_NAME} — {name}{marker}")
         self._update_tab()
         # The composer has a taskbar button of its own: it names the model.
         composer = getattr(self, "_composer", None)

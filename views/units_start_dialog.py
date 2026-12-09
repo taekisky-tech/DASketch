@@ -34,7 +34,7 @@ CHOICES = (
 
 
 def ask_at_start() -> bool:
-    return str(QSettings().value(ASK_KEY, "1")) != "0"
+    return str(QSettings().value(ASK_KEY, "0")) != "0"
 
 
 def set_ask_at_start(ask: bool) -> None:

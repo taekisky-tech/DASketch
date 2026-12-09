@@ -24,6 +24,8 @@ Where Blender can be reached:
 """
 from __future__ import annotations
 
+from core.brand import APP_NAME
+
 import glob
 import json
 import math
@@ -453,11 +455,11 @@ def work_base() -> Path:
     the real ``~/.cache`` (the sandbox's own cache lives under
     ``~/.var/app``, which Blender's own Flatpak cannot read)."""
     if in_flatpak():
-        return Path.home() / ".cache" / "IngeTrazo" / "render"
+        return Path.home() / ".cache" / APP_NAME / "render"
     from PySide6.QtCore import QStandardPaths
     base = QStandardPaths.writableLocation(
         QStandardPaths.StandardLocation.GenericCacheLocation)
-    return Path(base) / "IngeTrazo" / "render"
+    return Path(base) / APP_NAME / "render"
 
 
 def command(found: BlenderFound, job: Path) -> list:

@@ -7,6 +7,8 @@ are always obtained from the live window before routing a request.
 """
 from __future__ import annotations
 
+from core.brand import APP_NAME
+
 import json
 import os
 from pathlib import Path
@@ -23,14 +25,14 @@ def registry_directory() -> Path:
         return Path(override).expanduser()
     if sys.platform.startswith("win"):
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
-        return base / "IngeTrazo" / "ai-bridges"
+        return base / APP_NAME / "ai-bridges"
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "IngeTrazo" / "ai-bridges"
+        return Path.home() / "Library" / "Application Support" / APP_NAME / "ai-bridges"
     # Flatpak rewrites XDG_STATE_HOME per app. Discovery must instead be
     # shared with native windows and a host-side MCP process (home is
     # exposed by our Flatpak manifest). Use the explicit registry override
     # when a container needs a different shared mount.
-    return Path.home() / ".local" / "state" / "ingetrazo" / "ai-bridges"
+    return Path.home() / ".local" / "state" / APP_NAME / "ai-bridges"
 
 
 def register(instance_id: str, port: int) -> Path:

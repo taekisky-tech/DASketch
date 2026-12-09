@@ -4,6 +4,15 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.0.0]
+
+- IngeTrazo 0.6.4.2의 Qt UI와 Python/Rust 모델링 엔진으로 DASketch Windows x64판을 구성했습니다.
+- 한국어, mm·m²·m³, 밝은 회색 투시 화면으로 새 문서를 시작합니다.
+- DASketch 로고와 시작 화면, 정보창, 독립 설치 경로와 사용자 설정을 적용했습니다.
+- 오프라인 모델링이 가능한 독립 실행 번들, 바탕화면·시작 메뉴 바로가기, 제거 프로그램을 추가했습니다.
+- GitHub 안정 릴리스 조회, 설치 파일 무결성 및 배포자 검증과 설치 복구 경로를 추가했습니다.
+- Windows 자동 테스트, 수동 빌드 및 승인 전 릴리스 초안 생성 스크립트를 추가했습니다.
+
 ## [Unreleased]
 
 ## [0.6.4.2] — 2026-11-29

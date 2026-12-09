@@ -13,6 +13,8 @@ there is one answer to "where am I installed". (Same contract as IngeCAD's
 from __future__ import annotations
 
 import sys
+
+from core.brand import APP_NAME, APP_SLUG
 from pathlib import Path
 
 
@@ -27,6 +29,18 @@ def app_root() -> Path:
 def is_frozen() -> bool:
     """True in a PyInstaller bundle. For messages that differ when packaged."""
     return getattr(sys, "frozen", False) is True
+
+
+def configure_temp_dir() -> None:
+    """Keep Python staging files away from the upstream application's temp files."""
+    import tempfile
+
+    path = user_log_dir() / "temp"
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return
+    tempfile.tempdir = str(path)
 
 
 def user_log_dir() -> Path:
@@ -44,19 +58,18 @@ def user_log_dir() -> Path:
     home = Path.home()
     if sys.platform.startswith("win"):
         base = os.environ.get("LOCALAPPDATA") or str(home / "AppData" / "Local")
-        candidates = [Path(base) / "IngeTrazo"]
+        candidates = [Path(base) / APP_NAME]
     elif sys.platform == "darwin":
-        candidates = [home / "Library" / "Logs" / "IngeTrazo"]
+        candidates = [home / "Library" / "Logs" / APP_NAME]
     else:
         state = os.environ.get("XDG_STATE_HOME") or str(home / ".local" / "state")
-        candidates = [Path(state) / "ingetrazo"]
-    candidates.append(Path(tempfile.gettempdir()) / "ingetrazo")
+        candidates = [Path(state) / APP_SLUG]
+    candidates.append(Path(tempfile.gettempdir()) / APP_SLUG)
     for d in candidates:
         try:
             d.mkdir(parents=True, exist_ok=True)
-            probe = d / ".write-test"
-            probe.write_text("", encoding="utf-8")
-            probe.unlink()
+            with tempfile.NamedTemporaryFile(dir=d, prefix=".write-test-"):
+                pass
             return d
         except OSError:
             continue

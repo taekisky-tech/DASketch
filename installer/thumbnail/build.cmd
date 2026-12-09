@@ -7,6 +7,9 @@ rem prompt it uses the cl.exe already on the PATH. The CI runs the same file.
 setlocal
 set "HERE=%~dp0"
 set "OUT=%HERE%build"
+set "BRAND_DEFINE="
+if /i "%~1"=="DASketch" set "BRAND_DEFINE=/DDASKETCH_THUMBNAIL"
+if defined BRAND_DEFINE set "OUT=%HERE%build\dasketch"
 
 where cl >nul 2>nul
 if not errorlevel 1 goto build
@@ -27,7 +30,7 @@ if errorlevel 1 goto nomsvc
 if not exist "%OUT%" mkdir "%OUT%"
 rem /MT: the static runtime. Explorer loads the handler in dllhost.exe,
 rem which does not look in the IngeTrazo folder for the C++ runtime.
-cl /nologo /O2 /W4 /WX /EHsc /std:c++17 /MT /GS /guard:cf /DUNICODE /D_UNICODE ^
+cl /nologo /O2 /W4 /WX /utf-8 /EHsc /std:c++17 /MT /GS /guard:cf /DUNICODE /D_UNICODE %BRAND_DEFINE% ^
    /LD "%HERE%thumbnail_provider.cpp" /Fo"%OUT%\\" /Fe"%OUT%\ingetrazo-thumbnail.dll" ^
    /link /DEF:"%HERE%thumbnail_provider.def" /guard:cf /DYNAMICBASE /NXCOMPAT
 if errorlevel 1 exit /b 1

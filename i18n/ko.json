@@ -4720,5 +4720,15 @@
  "Plants": "식물",
  "Uncategorized": "분류 없음",
  "Downloading the library…": "라이브러리 다운로드 중…",
- "Its shape gives no reliable measure — no takeoff": "형상에서 신뢰할 수 있는 치수를 얻을 수 없음 — 물량 없음"
+ "Its shape gives no reliable measure — no takeoff": "형상에서 신뢰할 수 있는 치수를 얻을 수 없음 — 물량 없음",
+ "About DASketch": "DASketch 정보",
+ "The DASketch version, authors and licence.": "DASketch의 버전, 제작진 및 라이선스를 확인합니다.",
+ "See whether a newer version of DASketch is out.": "새 DASketch 버전을 확인합니다.",
+ "Based on IngeTrazo {version}": "IngeTrazo {version} 기반",
+ "DASketch {version} is available": "DASketch {version} 업데이트가 있습니다",
+ "View Release": "릴리스 보기",
+ "Install now": "지금 설치",
+ "Close DASketch and install the verified update now?": "DASketch를 닫고 검증된 업데이트를 지금 설치하시겠습니까?",
+ "The update download could not be verified.": "다운로드한 업데이트를 검증하지 못했습니다.",
+ "No stable DASketch release is published yet.": "공개된 DASketch 안정 버전이 아직 없습니다."
 }

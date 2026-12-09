@@ -1,0 +1,2 @@
+# One uppercase SHA-256 fingerprint of a trusted Authenticode leaf certificate per line.
+# Populate with the DASketch publisher certificate before cutting a public build.

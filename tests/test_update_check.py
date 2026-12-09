@@ -111,13 +111,13 @@ NOW = 1_800_000_000.0
     ({}, True, {"FLATPAK_ID": "x"}, False),
     ({}, True, {"SNAP": "/snap/x"}, False),
     ({"updates__check_at_start": "0"}, True, {}, False),     # Preferences
-    ({"updates__last_check": NOW - 3600}, True, {}, False),  # today already
+    ({"updates__last_check": NOW - 3600}, True, {}, True),   # each launch
     ({"updates__last_check": NOW - 25 * 3600}, True, {}, True),
     ({"updates__last_check": NOW + 9e6}, True, {}, True),    # clock went back
     ({"updates__last_check": "bad"}, True, {}, True),
 ])
 def test_when_it_looks_at_start(store, frozen, env, looks):
-    assert uc.should_check_at_start(Store(**store), now=NOW, frozen=frozen,
+    assert uc.should_check_at_start(Store(**store), frozen=frozen,
                                     environ=env) is looks
 
 

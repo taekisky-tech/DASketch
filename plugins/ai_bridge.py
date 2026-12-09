@@ -707,7 +707,7 @@ def mcp_command(platform: str | None = None, frozen: bool | None = None,
     if frozen:
         exe = PathOf(executable)
         if windows:
-            return [str(exe.with_name("ingetrazo-mcp.exe"))]
+            return [str(exe.with_name(f"{exe.stem}-mcp.exe"))]
         return [str(exe), "--mcp"]
     root = PathOf(str(root or Path(__file__).resolve().parents[1]))
     python = "python" if windows else "python3"

@@ -1,9 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for IngeTrazo.
+"""PyInstaller spec for DASketch, adapted from IngeTrazo.
 
 Produces (one-dir mode):
-- Windows: dist\\ingetrazo\\  (ingetrazo.exe + DLLs + _internal resources)
-- Linux:   dist/ingetrazo/   (binary + libs)
+- Windows: dist\\DASketch\\  (DASketch.exe + DLLs + _internal resources)
 
 Build:
     pyinstaller ingetrazo.spec --noconfirm
@@ -23,6 +22,8 @@ import site
 import sys
 from pathlib import Path
 
+from core.brand import APP_NAME, APP_SLUG
+
 ROOT = Path(SPECPATH).resolve()
 
 # ── Bundled assets — destinations MIRROR the repo layout ─────────────────────
@@ -35,6 +36,8 @@ datas = [
     ('resources/blender/*.py',     'resources/blender'),
     ('resources/icons/*.png',      'resources/icons'),
     ('resources/icons/*.ico',      'resources/icons'),
+    ('resources/release-signers.txt', 'resources'),
+    ('installer/update-worker.ps1', 'installer'),
     ('resources/icons/mimetypes/*.ico', 'resources/icons/mimetypes'),
     ('resources/mime/*.xml',       'resources/mime'),
     ('resources/colors/*.json',    'resources/colors'),
@@ -368,30 +371,51 @@ if sys.platform == 'win32':
 # not found» (#564). Choosing schannel in code is too late: asking Qt which
 # backends exist already loads OpenSSL. Without the plugin Qt picks
 # schannel. Python's own ssl uses libssl-3.dll / libcrypto-3.dll (no -x64)
-# and stays.
+# and stays. Python distributions that use the -x64 suffix also need their
+# own copies; keep those exact files alongside Python's _ssl extension.
 if sys.platform == 'win32':
-    _QT_OPENSSL = {'qopensslbackend.dll', 'libssl-3-x64.dll',
-                   'libcrypto-3-x64.dll'}
+    import _ssl
+    _python_ssl = sorted(Path(_ssl.__file__).parent.glob('libssl-*.dll'))
+    _python_ssl += sorted(Path(_ssl.__file__).parent.glob('libcrypto-*.dll'))
+    _QT_OPENSSL = {'qopensslbackend.dll', 'libssl-3-x64.dll', 'libcrypto-3-x64.dll'}
+    _replace_names = _QT_OPENSSL | {p.name.lower() for p in _python_ssl}
     _before = len(a.binaries)
     a.binaries = [b for b in a.binaries
-                  if Path(b[0]).name.lower() not in _QT_OPENSSL]
-    print('spec: dropped %d OpenSSL files of Qt (#564)'
-          % (_before - len(a.binaries)))
+                  if Path(b[0]).name.lower() not in _replace_names]
+    a.binaries += [(p.name, str(p), 'BINARY') for p in _python_ssl]
+    print('spec: Windows TLS: Schannel for Qt; Python DLLs:', [p.name for p in _python_ssl])
 
 pyz =PYZ(a.pure, a.zipped_data)
 
 icon = None
+win_version = None
 if sys.platform == 'win32':
-    win_ico = ROOT / 'resources' / 'icons' / 'ingetrazo.ico'
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo, StringFileInfo, StringStruct, StringTable,
+        VarFileInfo, VarStruct, VSVersionInfo,
+    )
+    from core.version import __version__
+    win_ico = ROOT / 'resources' / 'icons' / f'{APP_SLUG}.ico'
     if win_ico.exists():
         icon = str(win_ico)
+    version_tuple = tuple(map(int, __version__.split('.'))) + (0,)
+    win_version = VSVersionInfo(
+        ffi=FixedFileInfo(filevers=version_tuple, prodvers=version_tuple),
+        kids=[StringFileInfo([StringTable('040904B0', [
+            StringStruct('FileDescription', APP_NAME),
+            StringStruct('FileVersion', __version__),
+            StringStruct('ProductName', APP_NAME),
+            StringStruct('ProductVersion', __version__),
+            StringStruct('OriginalFilename', f'{APP_NAME}.exe'),
+        ])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])],
+    )
 
 exe = EXE(
     pyz,
     a.scripts,
     [],
     exclude_binaries=True,
-    name='ingetrazo',
+    name=APP_NAME,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -402,6 +426,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=icon,
+    version=win_version,
 )
 
 # ── ingetrazo-mcp: a CONSOLE program for Claude Desktop / Claude Code ───────
@@ -425,7 +450,7 @@ mcp_exe = EXE(
     mcp_a.scripts,
     [],
     exclude_binaries=True,
-    name='ingetrazo-mcp',
+    name=f'{APP_NAME}-mcp',
     debug=False,
     strip=False,
     upx=False,
@@ -445,7 +470,7 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name='ingetrazo',
+    name=APP_NAME,
 )
 
 # ── macOS: wrap the onedir COLLECT as a double-clickable .app ────────────────

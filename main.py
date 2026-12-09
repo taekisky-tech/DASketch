@@ -8,6 +8,8 @@ Licensed under GPL-3.0-or-later. See LICENSE.
 """
 from __future__ import annotations
 
+from core.brand import APP_NAME, APP_SLUG
+
 import faulthandler
 import os
 import sys
@@ -47,13 +49,13 @@ from core import i18n
 
 
 def _init_language() -> None:
-    """Load the saved UI language, or follow the system's.
+    """Start in Korean and honor explicit preferences, including system language.
 
-    Reads the persisted choice from :class:`QSettings`; with none yet, or
+    Reads the persisted choice from :class:`QSettings`; with
     "Same as the system" chosen (#818), the OS display language picks the
     closest catalog (see :func:`core.i18n.language_for_locales`).
     """
-    lang = i18n.resolve_language(QSettings().value("language"))
+    lang = i18n.resolve_language(QSettings().value("language", "ko"))
     i18n.set_language(lang)
     _install_qt_translator(lang)
     # Arabic (#1067) and the other right-to-left languages mirror the
@@ -310,7 +312,7 @@ def _self_check() -> int:
     from core.version import __version__
 
     root = app_root()
-    print(f"IngeTrazo {__version__}")
+    print(f"{APP_NAME} {__version__}")
     print(f"  packaged   : {'yes' if is_frozen() else 'no (running from the repo)'}")
     print(f"  app root   : {root}")
 
@@ -329,7 +331,7 @@ def _self_check() -> int:
         ("translations", root / "i18n" / "es.json"),
         ("texture library", root / "resources" / "textures" / "library.json"),
         ("components", root / "resources" / "components" / "components.json"),
-        ("app icon", root / "resources" / "icons" / "ingetrazo_256.png"),
+        ("app icon", root / "resources" / "icons" / "dasketch_256.png"),
     ):
         ok = path.is_file()
         print(f"  {label:<15}: {'found' if ok else 'MISSING'}  {path}")
@@ -639,8 +641,8 @@ def _headless_app():
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
     _configure_surface_format()
     app = _App(sys.argv[:1])
-    app.setApplicationName("IngeTrazo")
-    app.setOrganizationName("IngeTrazo")
+    app.setApplicationName(APP_NAME)
+    app.setOrganizationName(APP_NAME)
     _init_language()
     return app
 
@@ -811,6 +813,8 @@ def _run_headless(argv: list[str]) -> int:
 
 
 def main() -> int:
+    from core.paths import configure_temp_dir
+    configure_temp_dir()
     # HTTPS from Python (the AI assistant) must find a CA bundle: the macOS
     # package asked for one where only the build machine had it (#198).
     from core.tls import ensure_once
@@ -856,8 +860,8 @@ def main() -> int:
     _configure_surface_format()
     app = _App(sys.argv)
     app.setProperty("platform_forced", platform_forced)
-    app.setApplicationName("IngeTrazo")
-    app.setOrganizationName("IngeTrazo")
+    app.setApplicationName(APP_NAME)
+    app.setOrganizationName(APP_NAME)
     app.setProperty("gpu_pref", gpu_pref)
     # A driver that cannot serve the format we just asked for takes the
     # whole app down with it, window included — and Qt's own
@@ -879,7 +883,7 @@ def main() -> int:
 
     icon_dir = app_root() / "resources" / "icons"
     for size in (16, 32, 48, 64, 128, 256, 512):
-        p = icon_dir / f"ingetrazo_{size}.png"
+        p = icon_dir / f"{APP_SLUG}_{size}.png"
         if p.exists():
             icon.addFile(str(p))
     app.setWindowIcon(icon)
@@ -889,7 +893,7 @@ def main() -> int:
     # matched nothing, so the shell (and GNOME Software's Open button, which
     # waits for the launched app to appear) never tied it to the launcher.
     import os as _os
-    app.setDesktopFileName(_os.environ.get("FLATPAK_ID") or "ingetrazo")
+    app.setDesktopFileName(_os.environ.get("FLATPAK_ID") or APP_SLUG)
     # Light or dark chrome: follows the desktop by default, live
     # (Preferences ▸ General ▸ Theme pins one). See views/theme.py.
     from views.theme import apply_theme
@@ -919,7 +923,7 @@ def main() -> int:
     # then kills as a duplicate (the 'it doesn't open' failure). Fail-open:
     # any socket trouble just launches a normal standalone instance.
     from PySide6.QtNetwork import QLocalServer, QLocalSocket
-    _SOCKET = "ingetrazo-single-instance"
+    _SOCKET = "dasketch-single-instance"
     # File ▸ New Window starts a second IngeTrazo with --new-window: it must
     # NOT hand over to the running one like a double-click does, or the
     # new window never appears (issue #76).
@@ -990,8 +994,11 @@ def main() -> int:
         # the next launch.
         app.aboutToQuit.connect(lambda: QLocalServer.removeServer(_SOCKET))
 
+    from views.dasketch_splash import show_splash
+    splash = show_splash(app.windowIcon())
     window.show()
     from PySide6.QtCore import QTimer
+    QTimer.singleShot(1500, splash, splash.close)
 
     def _first_frame_drawn():
         # This start reached the screen: the engine guard is satisfied.
@@ -1000,6 +1007,7 @@ def main() -> int:
         except (RuntimeError, TypeError):
             pass
         _native.start_ok()
+        splash.finish(window)
     window.viewport.frameSwapped.connect(_first_frame_drawn)
     if engine_fell_back:
         from PySide6.QtWidgets import QMessageBox

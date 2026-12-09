@@ -718,8 +718,8 @@ def _app_command() -> list[str]:
     is the program itself), or ``main.py`` from a checkout."""
     if getattr(sys, "frozen", False):
         exe = Path(sys.executable)
-        if exe.stem.lower() == "ingetrazo-mcp":
-            return [str(exe.with_name("ingetrazo" + exe.suffix))]
+        if exe.stem.lower().endswith("-mcp"):
+            return [str(exe.with_name(exe.stem[:-4] + exe.suffix))]
         return [str(exe)]
     return [sys.executable, str(Path(_APP_ROOT) / "main.py")]
 

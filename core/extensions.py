@@ -39,6 +39,8 @@ The contract ``views/main_window.py`` relies on:
 """
 from __future__ import annotations
 
+from core.brand import APP_NAME
+
 import glob
 import importlib.util
 import inspect
@@ -80,7 +82,7 @@ def user_plugins_dir() -> Path:
     else:
         base = Path(os.environ.get("XDG_DATA_HOME")
                     or (Path.home() / ".local" / "share"))
-    return base / "ingetrazo" / "plugins"
+    return base / APP_NAME / "plugins"
 
 
 def plugin_dirs() -> list[Path]:

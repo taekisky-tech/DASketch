@@ -26,6 +26,8 @@ tray says so. Qt is only used for the settings and the Documents folder.
 """
 from __future__ import annotations
 
+from core.brand import APP_NAME
+
 import hashlib
 import os
 import re
@@ -84,7 +86,7 @@ def default_folder() -> Path:
     except Exception:  # noqa: BLE001 - no Qt: fall back to the home
         docs = ""
     base = Path(docs) if docs else Path.home() / "Documents"
-    return base / "IngeTrazo" / "Components"
+    return base / APP_NAME / "Components"
 
 
 def _settings():
