@@ -459,6 +459,20 @@ def _self_check() -> int:
         where = f"({exc})"
     print(f"  Qt buttons (opt): {where}")
 
+    # A Windows bundle can import ssl while its first HTTPS context still
+    # fails because the interpreter's certificate policy file is missing.
+    from core.tls import https_context
+    try:
+        import ssl
+        context = https_context()
+        if not context.check_hostname or context.verify_mode != ssl.CERT_REQUIRED:
+            raise ValueError("Certificate and hostname verification are required")
+    except (OSError, ValueError) as exc:
+        print(f"  TLS (Python)    : FAILED ({exc})")
+        problems.append("Python TLS context")
+    else:
+        print("  TLS (Python)    : verified context available")
+
     # Qt's HTTPS (extension manager, map tiles): the Windows package ships
     # no OpenSSL backend, so Qt never picks up a foreign libssl left in
     # System32 (#564). Read from the plugin folder: asking Qt which

@@ -19,12 +19,14 @@ wheel) when the driver can't give a 3.3 core context — both paths satisfy
 the viewport's requirements, no forcing needed.
 """
 import site
+import ssl
 import sys
 from pathlib import Path
 
 from core.brand import APP_NAME, APP_SLUG
 
 ROOT = Path(SPECPATH).resolve()
+python_tls_policy = Path(ssl.__file__).with_name('codex-rejected-cas.pem')
 
 # ── Bundled assets — destinations MIRROR the repo layout ─────────────────────
 datas = [
@@ -300,6 +302,11 @@ excludes = [
     'ifcopenshell',
     'pytest',
 ]
+
+# Patched Python distributions can read an adjacent certificate policy every
+# time they create an SSL context. ssl.__file__ points at _internal when frozen.
+if python_tls_policy.is_file():
+    datas.append((str(python_tls_policy), '.'))
 
 a = Analysis(
     ['main.py'],

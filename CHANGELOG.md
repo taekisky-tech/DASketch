@@ -4,6 +4,11 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.0.2]
+
+- Windows 설치본에 Python 인증서 정책 파일을 포함해 도움말의 업데이트 조회 오류를 수정했습니다.
+- 설치 번들의 자체 검사에서 TLS 인증서·호스트 이름 검증 초기화를 확인합니다.
+
 ## [1.0.1]
 
 - 도움말 → 업데이트…에서 DAcad와 같은 GitHub Releases 경로로 새 버전을 확인하고 설치합니다. 설치 파일의 SHA-256과 제품명·버전을 검증합니다.
