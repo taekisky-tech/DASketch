@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Installer,
     [Parameter(Mandatory)][string]$ExpectedSha256,
-    [Parameter(Mandatory)][string]$SignerFingerprints,
+    [string]$SignerFingerprints = '',
     [switch]$VerifyOnly,
     [int]$ParentId,
     [string]$PreviousExe,
@@ -16,6 +16,12 @@ $env:PYINSTALLER_RESET_ENVIRONMENT = '1'
 function Assert-TrustedSetup {
     $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $Installer).Hash
     if ($sha -ne $ExpectedSha256) { throw 'Setup SHA-256 mismatch' }
+    $info = (Get-Item -LiteralPath $Installer).VersionInfo
+    if (([string]$info.ProductName).Trim() -cne 'DASketch' -or
+        ([string]$info.ProductVersion).Trim() -notin @($NewVersion, "$NewVersion.0")) {
+        throw 'Setup product or version does not match the release'
+    }
+    if (-not $SignerFingerprints) { return }
     $signature = Get-AuthenticodeSignature -LiteralPath $Installer
     if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate) {
         throw "Authenticode trust check failed: $($signature.Status)"

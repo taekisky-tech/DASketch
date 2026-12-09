@@ -21,15 +21,20 @@ try {
     $setupVersion = ([string](Get-Item -LiteralPath $setup).VersionInfo.ProductVersion).Trim()
     if ($setupVersion -notin @($version, "$version.0")) { throw 'Setup version mismatch' }
     $hash = (Get-FileHash -LiteralPath $setup).Hash.ToLowerInvariant()
-    $signers = & $pythonExe -c 'from core.windows_update import trusted_signers; print(",".join(trusted_signers()))'
-    if ($LASTEXITCODE -or -not $signers) { throw 'DASketch release signer is not configured' }
-    & $pythonExe -c 'from pathlib import Path; from core.windows_update import trusted_signers,verify_installer; import sys; verify_installer(Path(sys.argv[1]),sys.argv[2],trusted_signers())' $setup $hash
-    if ($LASTEXITCODE) { throw 'Setup needs a valid, pinned public code-signing certificate' }
+    & $pythonExe -c 'from pathlib import Path; from core.windows_update import trusted_signers,verify_installer; import sys; verify_installer(Path(sys.argv[1]),sys.argv[2],trusted_signers(),sys.argv[3])' $setup $hash $version
+    if ($LASTEXITCODE) { throw 'Setup identity or verification failed' }
 
     $libiconv = (Resolve-Path $LibiconvSource).Path
-    if ((Split-Path -Leaf $libiconv) -ne 'libiconv-1.18.tar.gz') { throw 'Use the exact GNU libiconv 1.18 source' }
+    if ((Split-Path -Leaf $libiconv) -ne 'libiconv-1.18.tar.gz' -or
+        (Get-FileHash -LiteralPath $libiconv).Hash -ne '3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8') {
+        throw 'Use the official GNU libiconv 1.18 source'
+    }
     $stage = Join-Path (Get-Location) "dist\release-$version"
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    $assetName = & $pythonExe -c 'from core.windows_update import UPDATE_ASSET_NAME; print(UPDATE_ASSET_NAME)'
+    if ($LASTEXITCODE -or -not $assetName) { throw 'Could not determine the update asset name' }
+    $updateAsset = Join-Path $stage $assetName
+    Copy-Item -LiteralPath $setup -Destination $updateAsset
     $archive = Join-Path $stage "DASketch_Source_$version.zip"
     git archive --format=zip --prefix="DASketch-$version/" --output=$archive $head
     if ($LASTEXITCODE) { throw 'Corresponding source archiving failed' }
@@ -42,7 +47,7 @@ try {
         throw 'LibreDWG source SHA-256 mismatch'
     }
     $sourceAssets = @($archive, $libredwg, $libiconv) + @($AdditionalSourceArchives | ForEach-Object { (Resolve-Path $_).Path })
-    $assets = @($setup) + $sourceAssets
+    $assets = @($updateAsset) + $sourceAssets
     $sums = Join-Path $stage 'SHA256SUMS.txt'
     $assets | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_).Hash.ToLowerInvariant(), (Split-Path -Leaf $_) } |
         Set-Content -LiteralPath $sums -Encoding ascii

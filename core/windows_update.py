@@ -25,6 +25,7 @@ from core.tls import https_context
 from core.version import USER_AGENT
 
 INSTALL_KEY = r"Software\DASketch\Installation"
+UPDATE_ASSET_NAME = "DASketch-Update-x64.exe"
 MAX_BYTES = 512 * 1024 * 1024
 RELEASE_VERSION = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,5}){2}")
 _HEX_SHA256 = re.compile(r"[0-9a-fA-F]{64}")
@@ -42,12 +43,13 @@ class SetupAsset:
     url: str
     size: int
     sha256: str
+    version: str
 
 
 def release_asset(version: str, assets) -> SetupAsset | None:
     if not RELEASE_VERSION.fullmatch(version) or not isinstance(assets, list):
         return None
-    name = f"DASketch_Setup_{version}.exe"
+    name = UPDATE_ASSET_NAME
     url = f"{PROJECT_URL}/releases/download/v{version}/{name}"
     matches = [item for item in assets if isinstance(item, dict) and item.get("name") == name]
     if len(matches) != 1:
@@ -55,21 +57,22 @@ def release_asset(version: str, assets) -> SetupAsset | None:
     item = matches[0]
     size, digest = item.get("size"), str(item.get("digest", ""))
     algorithm, _, sha = digest.partition(":")
-    if (type(size) is not int or not 0 < size <= MAX_BYTES or algorithm != "sha256"
+    if (item.get("state") != "uploaded" or type(size) is not int
+            or not 0 < size <= MAX_BYTES or algorithm != "sha256"
             or not _HEX_SHA256.fullmatch(sha) or item.get("browser_download_url") != url):
         return None
-    return SetupAsset(name, url, size, sha.lower())
+    return SetupAsset(name, url, size, sha.lower(), version)
 
 
 def trusted_signers() -> tuple[str, ...]:
     try:
         lines = (app_root() / "resources" / "release-signers.txt").read_text("utf-8").splitlines()
-    except (OSError, UnicodeError):
-        return ()
+    except (OSError, UnicodeError) as exc:
+        raise UpdateInstallError("Could not read the DASketch publisher configuration") from exc
     values = tuple(line.strip().upper() for line in lines
                    if line.strip() and not line.lstrip().startswith("#"))
     if any(not _HEX_SHA256.fullmatch(value) for value in values):
-        return ()
+        raise UpdateInstallError("Invalid DASketch publisher fingerprint")
     return values
 
 
@@ -123,23 +126,21 @@ def _powershell(**parameters) -> list[str]:
     return [str(binary), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded]
 
 
-def verify_installer(path: Path, sha256: str, signers: tuple[str, ...]) -> None:
-    if sys.platform != "win32" or not signers:
-        raise UpdateInstallError("DASketch release signing is unavailable")
+def verify_installer(path: Path, sha256: str, signers: tuple[str, ...], version: str) -> None:
+    if sys.platform != "win32" or not RELEASE_VERSION.fullmatch(version):
+        raise UpdateInstallError("A Windows setup and release version are required")
     try:
         command = _powershell(Installer=path, ExpectedSha256=sha256,
-                              SignerFingerprints=",".join(signers), VerifyOnly=True)
+                              SignerFingerprints=",".join(signers), NewVersion=version, VerifyOnly=True)
         result = subprocess.run(command, timeout=90, capture_output=True,
                                 creationflags=subprocess.CREATE_NO_WINDOW)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise UpdateInstallError("Windows could not verify the setup signature") from exc
     if result.returncode:
-        raise UpdateInstallError("The setup hash or publisher signature could not be verified")
+        raise UpdateInstallError("The setup hash, product version or configured publisher could not be verified")
 
 
 def download_setup(asset: SetupAsset, signers: tuple[str, ...], progress) -> Path:
-    if not signers:
-        raise UpdateInstallError("No trusted DASketch publisher is configured")
     if not _download_host(asset.url) or not 0 < asset.size <= MAX_BYTES:
         raise UpdateInstallError("Invalid setup asset")
     stage = None
@@ -160,7 +161,7 @@ def download_setup(asset: SetupAsset, signers: tuple[str, ...], progress) -> Pat
                 progress(count * 100 // asset.size)
         if count != asset.size or not hmac.compare_digest(digest.hexdigest(), asset.sha256):
             raise UpdateInstallError("Installer SHA-256 mismatch or partial download")
-        verify_installer(path, asset.sha256, signers)
+        verify_installer(path, asset.sha256, signers, asset.version)
         return path
     except (OSError, ValueError, http.client.HTTPException, UpdateInstallError) as exc:
         if stage is not None:
@@ -168,15 +169,15 @@ def download_setup(asset: SetupAsset, signers: tuple[str, ...], progress) -> Pat
         raise UpdateInstallError(str(exc)) from exc
 
 
-def prepare_install(path: Path, asset: SetupAsset, signers: tuple[str, ...], version: str):
+def prepare_install(path: Path, asset: SetupAsset, signers: tuple[str, ...]):
     exe = installed_executable()
-    if exe is None or not RELEASE_VERSION.fullmatch(version):
+    if exe is None or not RELEASE_VERSION.fullmatch(asset.version):
         raise UpdateInstallError("An installed DASketch is required")
     stage = path.parent
     try:
         command = _powershell(Installer=path, ExpectedSha256=asset.sha256,
                               SignerFingerprints=",".join(signers), ParentId=os.getpid(),
-                              PreviousExe=exe, NewVersion=version)
+                              PreviousExe=exe, NewVersion=asset.version)
         return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, cwd=stage,
                                 creationflags=subprocess.CREATE_NO_WINDOW)

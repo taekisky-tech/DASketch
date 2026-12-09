@@ -4,6 +4,11 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.0.1]
+
+- 도움말 → 업데이트…에서 DAcad와 같은 GitHub Releases 경로로 새 버전을 확인하고 설치합니다. 설치 파일의 SHA-256과 제품명·버전을 검증합니다.
+- 첨부된 네온 그린 건축 로고를 Windows 바로가기, 앱 실행 파일, 시작 화면과 프로그램 정보에 적용했습니다.
+
 ## [1.0.0]
 
 - IngeTrazo 0.6.4.2의 Qt UI와 Python/Rust 모델링 엔진으로 DASketch Windows x64판을 구성했습니다.

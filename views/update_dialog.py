@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Help ▸ Check for Updates…, and the same look at start.
+"""Help ▸ Update…, and the same look at start.
 
 The look at start never interrupts: it runs off the GUI thread, says nothing
 when up to date or offline, and its window neither blocks the model nor takes
@@ -69,9 +69,23 @@ class UpdateDialog(QDialog):
         self.progress = QProgressBar()
         self.progress.hide()
         col.addWidget(self.progress)
-        self.signers = windows_update.trusted_signers()
-        self.can_install = bool(release.setup and self.signers and
-                                windows_update.installed_executable())
+        self.signers = ()
+        if not release.setup:
+            unavailable = tr("This release does not include a verified Windows installer.")
+        elif not windows_update.installed_executable():
+            unavailable = tr("Install DASketch with Windows Setup to use in-app updates.")
+        else:
+            try:
+                self.signers = windows_update.trusted_signers()
+            except windows_update.UpdateInstallError:
+                unavailable = tr("The update publisher configuration is invalid.")
+            else:
+                unavailable = ""
+        self.can_install = not unavailable
+        if unavailable:
+            hint = QLabel(unavailable)
+            hint.setWordWrap(True)
+            col.addWidget(hint)
         self.downloading = False
         self.verified_setup = None
         self.progress_changed.connect(self.progress.setValue)
@@ -85,7 +99,7 @@ class UpdateDialog(QDialog):
         self.later_button = QPushButton(tr("Remind Me Later"))
         self.later_button.clicked.connect(self.reject)
         row.addWidget(self.later_button)
-        self.download_button = QPushButton(tr("Update") if self.can_install else tr("View Release"))
+        self.download_button = QPushButton(tr("Download and Install") if self.can_install else tr("View Release"))
         self.download_button.setDefault(True)
         self.download_button.clicked.connect(self._download)
         row.addWidget(self.download_button)
@@ -147,8 +161,7 @@ class UpdateDialog(QDialog):
         if answer != QMessageBox.Yes:
             return
         try:
-            worker = windows_update.prepare_install(self.verified_setup, self.release.setup,
-                                                    self.signers, self.release.version)
+            worker = windows_update.prepare_install(self.verified_setup, self.release.setup, self.signers)
         except windows_update.UpdateInstallError as exc:
             QMessageBox.warning(self, tr("Updates"), str(exc))
             return
@@ -173,6 +186,10 @@ class _Check(QObject):
         # A bound method of this QObject, so Qt queues it onto the GUI thread.
         self.answered.connect(self._on_answer, Qt.QueuedConnection)
 
+    def show_progress(self) -> None:
+        self.quiet = False
+        self.window.statusBar().showMessage(tr("Checking for DASketch updates…"), 15_000)
+
     def run(self, fetch) -> None:
         def work():
             try:
@@ -187,6 +204,12 @@ class _Check(QObject):
 
     @Slot(object, str)
     def _on_answer(self, release, error: str) -> None:
+        if getattr(self.window, "_release_check", None) is self:
+            self.window._release_check = None
+        if not self.quiet:
+            bar = self.window.statusBar()
+            if bar.currentMessage() == tr("Checking for DASketch updates…"):
+                bar.clearMessage()
         self.deleteLater()
         settings = QSettings()
         if error:
@@ -234,4 +257,20 @@ def start_check(window, quiet: bool, fetch=None, current: str = __version__) -> 
     """``quiet``: the look at start, subject to Preferences."""
     if quiet and not update_check.should_check_at_start(QSettings()):
         return
-    _Check(window, quiet, current).run(fetch or update_check.fetch_latest)
+    dialog = getattr(window, "_update_dialog", None)
+    if dialog is not None and (dialog.isVisible() or dialog.verified_setup):
+        if not quiet:
+            dialog.setAttribute(Qt.WA_ShowWithoutActivating, False)
+            dialog.show()
+            dialog.raise_()
+            dialog.activateWindow()
+        return
+    check = getattr(window, "_release_check", None)
+    if check is not None:
+        if not quiet:
+            check.show_progress()
+        return
+    check = window._release_check = _Check(window, quiet, current)
+    if not quiet:
+        check.show_progress()
+    check.run(fetch or update_check.fetch_latest)

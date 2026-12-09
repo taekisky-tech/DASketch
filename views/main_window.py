@@ -2774,7 +2774,7 @@ class MainWindow(QMainWindow):
             help_menu.addSeparator()
         from core.update_check import store_managed
         if not store_managed():
-            updates_action = QAction(tr("Check for Updates…"), self)
+            updates_action = QAction(tr("DASketch Update…"), self)
             updates_action.setStatusTip(tr(
                 "See whether a newer version of DASketch is out."))
             updates_action.triggered.connect(self._on_check_updates)

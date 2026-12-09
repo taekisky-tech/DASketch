@@ -214,3 +214,38 @@ def test_start_check_respects_should_check(app, settings, monkeypatch):
     ud.start_check(_window(), True, fetch=lambda: called.append(1))
     _wait(40)
     assert not called
+
+
+def test_help_reuses_the_startup_check_and_offers_install_without_a_pin(app, settings, monkeypatch, tmp_path):
+    import threading
+    from dataclasses import replace
+
+    received = threading.Event()
+    resume = threading.Event()
+    asset = ud.windows_update.SetupAsset("DASketch-Update-x64.exe", "", 1, "", RELEASE.version)
+    release = replace(RELEASE, setup=asset)
+    monkeypatch.setattr(uc, "should_check_at_start", lambda _: True)
+    monkeypatch.setattr(ud.windows_update, "trusted_signers", lambda: ())
+    monkeypatch.setattr(ud.windows_update, "installed_executable", lambda: tmp_path / "DASketch.exe")
+
+    def fetch():
+        received.set()
+        assert resume.wait(5)
+        return release
+
+    win = _window()
+    ud.start_check(win, True, fetch=fetch, current="0.6.1")
+    assert received.wait(5)
+    try:
+        ud.start_check(win, False, current="0.6.1")
+        assert not win._release_check.quiet
+        assert win.statusBar().currentMessage()
+    finally:
+        resume.set()
+    _wait(until=lambda: getattr(win, "_update_dialog", None) is not None)
+    dialog = win._update_dialog
+    assert dialog.can_install and dialog.signers == ()
+    assert not win.statusBar().currentMessage()
+    ud.start_check(win, False)
+    assert win._update_dialog is dialog and win._release_check is None
+    win.close()

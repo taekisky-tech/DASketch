@@ -17,11 +17,11 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
-from core.brand import PROJECT_URL, REPOSITORY
+from core.brand import PROJECT_URL, REPOSITORY_ID
 from core.version import USER_AGENT, __version__
 from core.windows_update import SetupAsset, release_asset
 
-LATEST_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
+LATEST_API = f"https://api.github.com/repositories/{REPOSITORY_ID}/releases/latest"
 RELEASES_PAGE = f"{PROJECT_URL}/releases"
 
 KEY_AUTO = "updates/check_at_start"

@@ -1,48 +1,28 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Draw the original DASketch icon and generate the Windows multi-size ICO."""
+"""Package the supplied DASketch logo as PNG sizes and a Windows ICO."""
 
 import struct
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage
 
 ICON_DIR = Path(__file__).resolve().parents[1] / "resources" / "icons"
 SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
 
 
-def draw(size):
-    canvas = QImage(size, size, QImage.Format_ARGB32_Premultiplied)
-    canvas.fill(Qt.transparent)
-    with QPainter(canvas) as painter:
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.scale(size / 128, size / 128)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#14243A"))
-        painter.drawRoundedRect(2, 2, 124, 124, 25, 25)
-        faces = (
-            ("#ABF1D8", [(26, 48), (65, 25), (101, 46), (62, 70)]),
-            ("#52C19C", [(26, 48), (62, 70), (62, 106), (26, 84)]),
-            ("#219C83", [(62, 70), (101, 46), (101, 82), (62, 106)]),
-        )
-        painter.setPen(QPen(QColor("#14243A"), 3.5, Qt.SolidLine,
-                            Qt.RoundCap, Qt.RoundJoin))
-        for color, points in faces:
-            painter.setBrush(QColor(color))
-            painter.drawPolygon(QPolygonF([QPointF(*point) for point in points]))
-        painter.setPen(QPen(QColor("#F3B876"), 7, Qt.SolidLine, Qt.RoundCap))
-        painter.drawLine(QPointF(57, 53), QPointF(77, 41))
-    return canvas
-
-
 def main():
+    source = QImage(str(ICON_DIR / "dasketch-logo.png"))
+    if source.isNull() or source.width() != source.height():
+        raise ValueError("DASketch needs a readable square logo PNG")
     entries = []
     payloads = []
-    count = len(SIZES) - 1
+    count = sum(size <= 256 for size in SIZES)
     offset = 6 + 16 * count
     for size in SIZES:
         path = ICON_DIR / f"dasketch_{size}.png"
-        if not draw(size).save(str(path)):
+        icon = source.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        if not icon.save(str(path)):
             raise OSError(f"Could not write {path}")
         if size <= 256:
             payload = path.read_bytes()
