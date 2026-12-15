@@ -17,9 +17,14 @@ if QApplication.instance() is None:
 
 
 def test_title_shows_imported_name_until_igz_takes_over():
+    from core.brand import APP_NAME
+    from core.version import __version__
     from views.main_window import MainWindow
+
+    label = f"{APP_NAME} {__version__}"
     win = MainWindow()
     try:
+        assert win.windowTitle().startswith(label)
         assert "Untitled" in win.windowTitle() or "Sin título" in win.windowTitle()
 
         win._import_name = "casa bueno.skp"     # what a .skp import sets
@@ -28,6 +33,7 @@ def test_title_shows_imported_name_until_igz_takes_over():
 
         win._current_path = Path("/tmp/obra.igz")   # Save As wins over it
         win._update_title()
+        assert win.windowTitle().startswith(label)
         assert "obra.igz" in win.windowTitle()
         assert "casa bueno" not in win.windowTitle()
 
@@ -35,6 +41,10 @@ def test_title_shows_imported_name_until_igz_takes_over():
         win._import_name = None
         win._update_title()
         assert "obra.igz" not in win.windowTitle()
+        win._empty_on = True
+        win._update_title()
+        assert win.windowTitle() == label
     finally:
+        win._empty_on = False
         win._saved_version = win.viewport.scene.version
         win.close()

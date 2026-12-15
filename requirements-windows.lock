@@ -9,7 +9,7 @@ manifold3d==3.5.5
 mapbox-earcut==2.1.0
 maturin==1.16.0
 numpy==2.5.5
-openskp @ git+https://github.com/iamahsanmehmood/openskp@1d8c759a0a2a1313a9f7dc66b0e0fee0a46dba72#subdirectory=packages/python
+openskp @ git+https://github.com/iamahsanmehmood/openskp@fe47a09662e7847621a5752e514fe03f1b692d8a#subdirectory=packages/python
 packaging==26.4
 pefile==2024.8.26
 pluggy==1.7.0

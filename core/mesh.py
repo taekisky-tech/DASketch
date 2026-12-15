@@ -2074,10 +2074,17 @@ def face_attrs(mesh):
         from formats.igz import _face_attrs_from_json
         src = mesh.__dict__["_deferred_source"]
         table = src["meta"].get("face_attrs") or []
-        fa = np.asarray(src["face_attr"], dtype=np.int64)
-        _u, first = np.unique(fa, return_index=True)
-        for k in fa[np.sort(first)].tolist():
-            yield (_face_attrs_from_json(table[k]) or {}) if k >= 0 else {}
+        fa = np.asarray(src["face_attr"])
+        seen = set()
+        # Limit sort scratch space and avoid widening the packed integer array.
+        for offset in range(0, len(fa), 65_536):
+            chunk = fa[offset:offset + 65_536]
+            _, first = np.unique(chunk, return_index=True)
+            for k in chunk[np.sort(first)].tolist():
+                if k in seen:
+                    continue
+                seen.add(k)
+                yield (_face_attrs_from_json(table[k]) or {}) if k >= 0 else {}
         return
     for f in mesh.faces:
         yield f.attrs

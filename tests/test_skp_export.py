@@ -4,10 +4,12 @@
 openskp — export to .skp then re-parse and verify the content."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
+from PySide6.QtCore import QBuffer, QIODevice
 from PySide6.QtGui import QImage, QMatrix4x4, QVector3D
 
 from core.history import History, SetFaceColorCommand
@@ -46,7 +48,10 @@ def _make_png(path: Path) -> Path:
     Same helper as tests/test_gltf_dae_export.py's."""
     img = QImage(4, 4, QImage.Format_RGBA8888)
     img.fill(0xFF3366CC)
-    img.save(str(path), "PNG")
+    buffer = QBuffer()
+    assert buffer.open(QIODevice.WriteOnly)
+    assert img.save(buffer, "PNG")
+    path.write_bytes(bytes(buffer.data()))
     return path
 
 
@@ -337,6 +342,16 @@ def test_skp_export_empty_scene(tmp_path):
         pass
 
 
+def test_skp_export_of_an_empty_model_says_so_and_leaves_no_file(tmp_path):
+    """Export > SKP 2017 on a model with no faces: a message the user can
+    read, and no 0-byte .skp left behind (the writer opens the file
+    before it finds out there is nothing to write)."""
+    path = tmp_path / "vacio.skp"
+    with pytest.raises(RuntimeError, match="no visible faces"):
+        skp_out_format.save_skp(Scene(), path)
+    assert not path.exists()
+
+
 def test_skp_export_annotations_roundtrip(tmp_path):
     """Dimensions and leader texts drawn in IngeTrazo survive the .skp
     export: re-reading the file yields their world geometry (metres →
@@ -365,10 +380,12 @@ def test_skp_export_annotations_roundtrip(tmp_path):
     assert texts[0].text == "MURO PRINCIPAL"
     assert abs(texts[0].point[0] - 2.0 * _M_TO_IN) < 1e-6
     assert abs(texts[0].point[2] - 1.5 * _M_TO_IN) < 1e-6
-    lp = texts[0].label_point
-    assert abs(lp[0] - 2.4 * _M_TO_IN) < 1e-6
-    assert abs(lp[1] + 0.3 * _M_TO_IN) < 1e-6
-    assert abs(lp[2] - 2.1 * _M_TO_IN) < 1e-6
+    # Read back the way the import does: the label floats at anchor +
+    # leader whichever way this openskp stores the leader (absolute
+    # before 1.8, a vector from the anchor since).
+    from formats.skp_openskp import _text_entry
+    entry = _text_entry(texts[0])
+    assert entry["label"] == pytest.approx([2.4, -0.3, 2.1], abs=1e-6)
 
 
 def test_export_survives_an_older_openskp_writer():
@@ -438,6 +455,8 @@ def test_a_texture_at_a_very_long_path_exports_a_file_that_still_opens(tmp_path)
     top, and the original program (and openskp itself) refused the file."""
     deep = tmp_path / ("x" * 120)
     deep.mkdir()
+    if os.name == "nt":  # Exercise SKP length independently of MAX_PATH.
+        deep = Path(chr(92) * 2 + "?" + chr(92) + str(deep))
     png = _make_png(deep / ("b307e18de460e81b-" * 12 + "water_calm.png"))
     assert len(str(png)) > 255
     scene = Scene()

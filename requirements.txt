@@ -20,7 +20,7 @@ numpy>=1.26        # DEM heightfield decode + sampling (georef Track G, G2)
 # work (#453), Definition.is_group (#446), the entities each scene hides
 # with the placements' own ids (#637, merged in #641), and which properties
 # each scene saves (#660).
-openskp @ git+https://github.com/iamahsanmehmood/openskp@1d8c759a0a2a1313a9f7dc66b0e0fee0a46dba72#subdirectory=packages/python
+openskp @ git+https://github.com/iamahsanmehmood/openskp@fe47a09662e7847621a5752e514fe03f1b692d8a#subdirectory=packages/python
 # DXF import (D1; DWG arrives via the LibreDWG dwg2dxf satellite in D3).
 # Pure Python, MIT — the same parser IngeCAD reads its documents with, so
 # the two projects share one set of format scars.

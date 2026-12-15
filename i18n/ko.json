@@ -4736,5 +4736,7 @@
  "Download and Install": "다운로드 및 설치",
  "This release does not include a verified Windows installer.": "이 릴리스에는 검증 정보가 포함된 Windows 설치 파일이 없습니다.",
  "Install DASketch with Windows Setup to use in-app updates.": "앱에서 업데이트하려면 Windows 설치 프로그램으로 DASketch를 설치하세요.",
- "The update publisher configuration is invalid.": "업데이트 배포자 설정을 확인할 수 없습니다."
+ "The update publisher configuration is invalid.": "업데이트 배포자 설정을 확인할 수 없습니다.",
+ "SKP 2017 (.skp)…": "SKP 2017 (.skp)…",
+ "Save the model as a .skp file in the 2017 format, which the 2017 version and every later one opens, with its groups, components, materials, textures and tags.": "모델을 2017 형식의 .skp 파일로 저장합니다. 2017 버전과 이후 모든 버전에서 열리며 그룹, 컴포넌트, 재질, 텍스처, 태그가 유지됩니다."
 }

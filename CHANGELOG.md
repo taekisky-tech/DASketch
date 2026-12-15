@@ -4,6 +4,13 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.1.0]
+
+- 상단 제목 표시줄에 DASketch 버전을 표시합니다.
+- OpenSKP 1.8.0 적용. SKP 파일을 Rust로 읽고, 지원하지 못하는 파일은 Python 방식으로 다시 읽습니다.
+- 파일 → 내보내기에 SKP 2017 형식을 추가했습니다. 원본은 유지되며, 변환 시 그룹 구성과 일부 재질 이름이 달라질 수 있습니다.
+- 대형 모델의 재질을 확인할 때 임시 메모리를 줄였고, 뷰포트의 빈 버퍼 캐시에 용량 상한을 적용했습니다.
+
 ## [1.0.2]
 
 - Windows 설치본에 Python 인증서 정책 파일을 포함해 도움말의 업데이트 조회 오류를 수정했습니다.
