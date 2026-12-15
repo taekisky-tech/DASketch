@@ -17,10 +17,12 @@ costs one read per file, once.
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Thread
+from zipfile import ZipFile, BadZipFile
 
-from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QIcon, QImage, QPixmap
-from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QDockWidget, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMenu, QMessageBox, QStyle, QToolButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -39,35 +41,92 @@ DIR_ROLE = Qt.UserRole + 1
 ROOT_ROLE = Qt.UserRole + 2
 PREVIEW_SIZE = 320
 PREVIEW_DISPLAY = 174
+AUTOMATIC_PREVIEW_LIMIT = 24 * 1024 * 1024   # do not open large models just for a row
+EMBEDDED_PREVIEW_LIMIT = 2 * 1024 * 1024
 
 
-class _PreviewSignals(QObject):
-    ready = Signal(object, object, object)
+class _LibrarySignals(QObject):
+    scanned = Signal(int, object)
+    previewed = Signal(object, object, bool)
 
 
-class _PreviewJob(QRunnable):
-    """Load one private scene and paint only a thread-safe QImage."""
-    def __init__(self, path, key, signals):
-        super().__init__()
-        self.path = path
-        self.key = key
-        self.signals = signals
-
-    def run(self):
-        image = QImage()
+def _scan_library(ticket, paths, signals):
+    """A slow or disconnected disk must not block the editor or its exit."""
+    roots = []
+    for path in paths:
         try:
-            from views.component_thumbs import preview_image
-            component = lib.load_component(self.path)
-            if component is not None:
-                image = preview_image(component, PREVIEW_SIZE)
+            roots.append(lib.scan(path))
         except Exception:
-            # A missing, corrupt or unsupported file is not a document edit.
-            pass
-        try:
-            self.signals.ready.emit(self.path, self.key, image)
-        except RuntimeError:
-            # Qt may already be tearing down the application.
-            pass
+            roots.append(lib.Node(path.name or str(path), path, True,
+                                  missing=True))
+    try:
+        signals.scanned.emit(ticket, roots)
+    except RuntimeError:
+        pass
+
+
+def _embedded_skp_preview(path):
+    if path.suffix.lower() != lib.SKP_SUFFIX:
+        return QImage()
+    try:
+        with ZipFile(path) as z:
+            for name in ("meta/preview_thumbnail.png", "meta/model_thumbnail.png"):
+                try:
+                    entry = z.getinfo(name)
+                except KeyError:
+                    continue
+                if not (0 < entry.file_size <= EMBEDDED_PREVIEW_LIMIT):
+                    continue
+                with z.open(entry) as stream:
+                    data = stream.read(EMBEDDED_PREVIEW_LIMIT + 1)
+                # Limit decoded size too, not just the compressed image.
+                if (len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n"
+                        or data[12:16] != b"IHDR"):
+                    continue
+                width = int.from_bytes(data[16:20], "big")
+                height = int.from_bytes(data[20:24], "big")
+                if not (96 <= width <= 2048 and 64 <= height <= 2048):
+                    continue
+                image = QImage.fromData(data, "PNG")
+                if not image.isNull():
+                    return image.scaled(PREVIEW_SIZE, PREVIEW_SIZE,
+                                        Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    except (OSError, BadZipFile, RuntimeError):
+        pass
+    return QImage()
+
+
+def _render_preview(path, signals, automatic):
+    """Read the file, stat the cache and paint on a worker, never in Qt UI."""
+    image = QImage()
+    try:
+        cache = lib.thumbnail_path(path, PREVIEW_SIZE)
+        if cache is not None:
+            cached = QImage(str(cache)) if cache.is_file() else QImage()
+            if not cached.isNull():
+                image = cached
+            else:
+                image = _embedded_skp_preview(path)
+                if image.isNull() and (not automatic or
+                                       path.stat().st_size <= AUTOMATIC_PREVIEW_LIMIT):
+                    from views.component_thumbs import preview_image
+                    component = lib.load_component(path)
+                    if component is not None:
+                        image = preview_image(component, PREVIEW_SIZE)
+                if lib.thumbnail_path(path, PREVIEW_SIZE) != cache:
+                    image = QImage()
+                elif not image.isNull():
+                    try:
+                        cache.parent.mkdir(parents=True, exist_ok=True)
+                        image.save(str(cache), "PNG")
+                    except OSError:
+                        pass
+    except Exception:  # unavailable disk, corrupt file, unsupported model
+        pass
+    try:
+        signals.previewed.emit(path, image, automatic)
+    except RuntimeError:
+        pass
 
 
 class LibraryTree(SideTree):
@@ -122,6 +181,15 @@ class UserLibraryWidget(QWidget):
         self._window = window
         self._expanded: set = set()
         self._roots: list = []
+        self._rows_by_path = {}
+        self._file_icon = self.style().standardIcon(QStyle.SP_FileIcon)
+        self._scan_ticket = 0
+        self._scan_active = False
+        self._scan_queued = None
+        self._show_after_scan = None
+        self._signals = _LibrarySignals()
+        self._signals.scanned.connect(self._scan_ready, Qt.QueuedConnection)
+        self._signals.previewed.connect(self._preview_ready, Qt.QueuedConnection)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
@@ -189,9 +257,6 @@ class UserLibraryWidget(QWidget):
         self._preview_active = None
         self._preview_wanted = None
         self._preview_displayed = None
-        # The worker keeps this alive even if the panel is closed first.
-        self._preview_signals = _PreviewSignals()
-        self._preview_signals.ready.connect(self._preview_ready, Qt.QueuedConnection)
         self.tree.currentItemChanged.connect(self._request_preview)
 
         self._hint = QLabel("")
@@ -203,7 +268,7 @@ class UserLibraryWidget(QWidget):
         self._thumb_timer.setInterval(15)
         self._thumb_timer.timeout.connect(self._draw_one_thumb)
         self._blank = None
-        self.refresh()
+        # The independent panel scans only when first shown or refreshed.
 
     @staticmethod
     def _tool_button(key: str, tip: str, slot) -> QToolButton:
@@ -248,20 +313,50 @@ class UserLibraryWidget(QWidget):
 
     def showEvent(self, ev) -> None:
         super().showEvent(ev)
-        self.refresh()
+        # Reopening a panel only resumes thumbnails; refresh is explicit.
+        if self._scan_ticket == 0:
+            self.refresh()
+        else:
+            self._schedule_thumbs()
 
     def refresh(self) -> None:
-        """Read the folders from the disk and show them."""
-        self._roots = [lib.scan(r) for r in lib.folders()]
-        if not self._expanded:
-            # The first time, the roots open: that is the library.
-            self._expanded = {str(r.path) for r in self._roots}
-        self._rebuild()
+        """Queue a background scan, coalescing duplicate requests."""
+        self._scan_ticket += 1
+        self._scan_queued = (self._scan_ticket, tuple(lib.folders()))
+        self._hint.setText(tr("Reading library folders…"))
+        self._hint.show()
+        self._start_scan()
+
+    def _start_scan(self):
+        if self._scan_active or self._scan_queued is None:
+            return
+        ticket, paths = self._scan_queued
+        self._scan_queued = None
+        self._scan_active = True
+        Thread(target=_scan_library, args=(ticket, paths, self._signals),
+               daemon=True, name="DASketch library scan").start()
+
+    @Slot(int, object)
+    def _scan_ready(self, ticket, roots):
+        self._scan_active = False
+        if ticket == self._scan_ticket:
+            self._roots = roots
+            if not self._expanded:
+                self._expanded = {str(r.path) for r in roots}
+            self._rebuild()
+            if self._show_after_scan is not None:
+                item = self._rows_by_path.get(str(self._show_after_scan))
+                self._show_after_scan = None
+                if item is not None:
+                    self.tree.setCurrentItem(item)
+                    self.tree.scrollToItem(item)
+        self._start_scan()
 
     def _rebuild(self, _text=None) -> None:
         tree = self.tree
         current = tree.currentItem()
         selected = self._key(current) if current is not None else None
+        self._rows_by_path.clear()
         tree.clear()
         text = self._search.text()
         shown = 0
@@ -271,10 +366,12 @@ class UserLibraryWidget(QWidget):
                 continue
             item = self._add(None, node, root=True)
             shown += sum(1 for _ in node.files())
-            if text.strip():
-                tree.expandAll()
+        if text.strip():
+            tree.expandAll()
         total = sum(sum(1 for _ in r.files()) for r in self._roots)
-        if text.strip() and not shown:
+        if self._scan_active or self._scan_queued is not None:
+            self._hint.setText(tr("Reading library folders…"))
+        elif text.strip() and not shown:
             self._hint.setText(tr("No component matches"))
         elif not total:
             self._hint.setText(tr(
@@ -284,10 +381,9 @@ class UserLibraryWidget(QWidget):
             self._hint.setText("")
         self._hint.setVisible(bool(self._hint.text()))
         if selected is not None:
-            for item in self.file_items():
-                if self._key(item) == selected:
-                    tree.setCurrentItem(item)
-                    break
+            row = self._rows_by_path.get(selected)
+            if row is not None:
+                tree.setCurrentItem(row)
         self._schedule_thumbs()
 
     def _add(self, parent, node, root=False):
@@ -305,17 +401,8 @@ class UserLibraryWidget(QWidget):
             item.setToolTip(0, tip)
             item.setFlags(item.flags() | Qt.ItemIsDropEnabled)
         else:
-            if node.path.suffix.lower() == lib.SKP_SUFFIX:
-                # Uncached SKP rows get a placeholder until they are visible
-                # and a background thumbnail worker can read them.
-                cached = lib.thumbnail_path(node.path, PREVIEW_SIZE)
-                if cached is not None and cached.is_file():
-                    item.setIcon(0, QIcon(str(cached)))
-                    item.setData(0, Qt.UserRole + 3, True)
-                else:
-                    item.setIcon(0, self.style().standardIcon(QStyle.SP_FileIcon))
-            else:
-                item.setIcon(0, self._blank_icon())
+            item.setIcon(0, self._file_icon)
+            self._rows_by_path[str(node.path)] = item
             item.setToolTip(0, str(node.path))
             item.setFlags(item.flags() & ~Qt.ItemIsDropEnabled)
         if parent is None:
@@ -357,36 +444,25 @@ class UserLibraryWidget(QWidget):
             timer.start()
 
     def _visible_unpictured(self):
+        # Start on screen, not at the root of a large inventory.
         vp = self.tree.viewport().rect()
-        for it in self.file_items():
-            if it.data(0, Qt.UserRole + 3):
-                continue
-            r = self.tree.visualItemRect(it)
-            if r.isValid() and r.intersects(vp):
-                return it
+        item = self.tree.itemAt(QPoint(vp.width() // 2, 0))
+        while item is not None and self.tree.visualItemRect(item).intersects(vp):
+            if not item.data(0, DIR_ROLE) and not item.data(0, Qt.UserRole + 3):
+                return item
+            item = self.tree.itemBelow(item)
         return None
 
     def _draw_one_thumb(self) -> None:
-        if self._preview_active is not None:
+        if self._preview_active is not None or not self.tree.isVisible():
             self._thumb_timer.stop()
             return
         it = self._visible_unpictured()
         if it is None:
             self._thumb_timer.stop()
             return
-        path = Path(self._key(it))
-        if path.suffix.lower() == lib.SKP_SUFFIX and not self.tree.isVisible():
-            self._thumb_timer.stop()
-            return
         it.setData(0, Qt.UserRole + 3, True)
-        if path.suffix.lower() == lib.SKP_SUFFIX:
-            key = lib.thumbnail_path(path, PREVIEW_SIZE)
-            if key is not None:
-                self._start_preview_job(path, key)
-            return
-        icon = self.picture(path)
-        if icon is not None:
-            it.setIcon(0, icon)
+        self._start_preview_job(Path(self._key(it)), automatic=True)
 
     @staticmethod
     def picture(path: Path):
@@ -421,8 +497,7 @@ class UserLibraryWidget(QWidget):
             self._preview_name.hide()
             return
         path = Path(self._key(item))
-        key = lib.thumbnail_path(path, PREVIEW_SIZE)
-        self._preview_wanted = (path, key)
+        self._preview_wanted = path
         self._preview_name.setText(path.name)
         self._preview_name.setToolTip(str(path))
         self._preview_name.show()
@@ -434,49 +509,29 @@ class UserLibraryWidget(QWidget):
         if (self._preview_wanted is None or self._preview_active is not None
                 or self._preview_wanted == self._preview_displayed):
             return
-        path, key = self._preview_wanted
-        if key is None:
-            self._show_preview(QImage())
-            return
-        if key.is_file():
-            image = QImage(str(key))
-            if not image.isNull():
-                self._show_preview(image)
-                return
-        self._start_preview_job(path, key)
+        self._start_preview_job(self._preview_wanted)
 
-    def _start_preview_job(self, path, key):
-        self._preview_active = (path, key)
+    def _start_preview_job(self, path, *, automatic=False):
+        self._preview_active = path
         self._thumb_timer.stop()
-        QThreadPool.globalInstance().start(_PreviewJob(
-            path, key, self._preview_signals))
+        Thread(target=_render_preview, args=(path, self._signals, automatic),
+               daemon=True, name="DASketch component preview").start()
 
-    @Slot(object, object, object)
-    def _preview_ready(self, path, key, image):
+    @Slot(object, object, bool)
+    def _preview_ready(self, path, image, automatic):
         self._preview_active = None
-        latest = lib.thumbnail_path(path, PREVIEW_SIZE)
-        if latest == key and not image.isNull():
-            try:
-                key.parent.mkdir(parents=True, exist_ok=True)
-                image.save(str(key), "PNG")
-            except OSError:
-                pass
-            for row in self.file_items():
-                if lib.same_path(self._key(row), path):
-                    row.setIcon(0, QIcon(QPixmap.fromImage(image)))
-                    row.setData(0, Qt.UserRole + 3, True)
-                    break
-        self._schedule_thumbs()
-        if self._preview_wanted != (path, key):
-            self._start_preview()
-            return
-        # A file edited while a preview was being rendered no longer has
-        # the same disk identity; never display the older contents.
-        if latest != key:
-            self._preview_wanted = (path, latest)
-            self._start_preview()
+        row = self._rows_by_path.get(str(path))
+        if row is not None and not image.isNull():
+            row.setIcon(0, QIcon(QPixmap.fromImage(image)))
+            row.setData(0, Qt.UserRole + 3, True)
+        if self._preview_wanted == path:
+            if automatic and image.isNull():
+                self._start_preview_job(path)
+            else:
+                self._show_preview(image)
         else:
-            self._show_preview(image)
+            self._start_preview()
+        self._schedule_thumbs()
 
     def _show_preview(self, image):
         self._preview_displayed = self._preview_wanted
@@ -519,12 +574,8 @@ class UserLibraryWidget(QWidget):
             return None
         self._expanded.update(str(p) for p in (folder, *folder.parents))
         self._search.clear()
+        self._show_after_scan = saved
         self.refresh()
-        for item in self.file_items():
-            if lib.same_path(self._key(item), saved):
-                self.tree.setCurrentItem(item)
-                self.tree.scrollToItem(item)
-                break
         return saved
 
     def insert(self, path: Path) -> None:
@@ -681,3 +732,18 @@ class UserLibraryWidget(QWidget):
         if moved:
             self._expanded.add(str(folder))
             self.refresh()
+
+
+class UserLibraryDock(QDockWidget):
+    """My Library lives beside Properties, not inside Components."""
+
+    def __init__(self, window):
+        super().__init__(tr("My Library"), window)
+        self.setObjectName("tray_user_library")
+        self.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
+        self.setFeatures(QDockWidget.DockWidgetMovable
+                         | QDockWidget.DockWidgetFloatable
+                         | QDockWidget.DockWidgetClosable)
+        self.panel = UserLibraryWidget(window)
+        self.setWidget(self.panel)
+        self.setMinimumWidth(240)

@@ -1359,6 +1359,10 @@ class MainWindow(QMainWindow):
         from views.tray import ScenesDock
         self.scenes_dock = ScenesDock(self)
         self.tray.scenes = self.scenes_dock.panel
+        from views.user_library import UserLibraryDock
+        self.user_library_dock = UserLibraryDock(self)
+        # Preserve the programmatic reference used by older scripts.
+        self.tray.components.user_library = self.user_library_dock.panel
         # Variables: the model's named measurements, read by «=ancho/2».
         # A tab few need open all the time: it starts closed, for a first
         # run and for a window that saved its tabs before it existed.
@@ -1384,6 +1388,7 @@ class MainWindow(QMainWindow):
                           (self.project_browser, "panel_browser"),
                           (self.layers_dock, "layers_panel"),
                           (self.scenes_dock, "scenes_thumbs"),
+                          (self.user_library_dock, "folder_add"),
                           (self.variables_dock, "panel_variables"),
                           (self.styles_dock, "styles")):
             self.set_dock_icon(dock, key)
@@ -1435,12 +1440,26 @@ class MainWindow(QMainWindow):
                 btn.setMenu(menu)
             panels_tb.addWidget(btn)
             self._icon_actions.append((btn, key))
+        library_btn = QToolButton(panels_tb)
+        library_btn.setIcon(tool_icon("folder_add"))
+        library_btn.setToolTip(tr("My Library"))
+        library_btn.setAccessibleName(tr("My Library"))
+        library_btn.clicked.connect(self._open_user_library_dock)
+        panels_tb.addWidget(library_btn)
+        self._icon_actions.append((library_btn, "folder_add"))
 
         # Terrain profile dock (Track G, G4) — hidden until requested.
         from views.profile_panel import ProfileDock
         self.profile_dock = ProfileDock(self)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.profile_dock)
         self.profile_dock.hide()
+
+    def _open_user_library_dock(self) -> None:
+        dock = self.user_library_dock
+        if dock.isHidden():
+            self.show_tray_temporarily(dock)
+        else:
+            dock.raise_()
 
     def _on_styles(self) -> None:
         """The Styles button: the Styles tab in front. Enabled in the
@@ -2857,6 +2876,8 @@ class MainWindow(QMainWindow):
     #: Scenes after Layers (#1158).
     _NEW_TRAYS = (("layers_dock", ("project_browser",)),
                   ("scenes_dock", ("layers_dock", "project_browser")),
+                  ("user_library_dock", ("scenes_dock", "layers_dock",
+                                         "project_browser")),
                   ("variables_dock", ("scenes_dock", "layers_dock",
                                       "project_browser")),
                   ("styles_dock", ("georef_tray", "bim_tray", "variables_dock",
@@ -2986,7 +3007,7 @@ class MainWindow(QMainWindow):
     #: Properties first, the model's tree next, then the workspaces.
     def _default_tray_order(self) -> list:
         return [self.tray, self.project_browser, self.layers_dock,
-                self.scenes_dock, self.variables_dock, self.bim_tray,
+                self.scenes_dock, self.user_library_dock, self.variables_dock, self.bim_tray,
                 self.georef_tray, self.styles_dock]
 
     def _lay_out_trays(self) -> None:
@@ -3235,6 +3256,7 @@ class MainWindow(QMainWindow):
                             getattr(self, "project_browser", None),
                             getattr(self, "layers_dock", None),
                             getattr(self, "scenes_dock", None),
+                            getattr(self, "user_library_dock", None),
                             getattr(self, "variables_dock", None),
                             getattr(self, "styles_dock", None),
                             *getattr(self, "_extension_docks", ()),
@@ -12188,8 +12210,8 @@ class MainWindow(QMainWindow):
             text = tr("“{name}” saved — that folder is not in My Library; "
                       "add it with + to see it there", name=path.stem)
         self.statusBar().showMessage(text, 6000)
-        widget = getattr(getattr(getattr(self, "tray", None), "components",
-                                 None), "user_library", None)
+        widget = getattr(getattr(self, "user_library_dock", None),
+                         "panel", None)
         if widget is not None:
             widget.refresh()
         return path

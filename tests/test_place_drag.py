@@ -95,6 +95,11 @@ def _library_row(win, name, refresh=True):
     w = win.tray.components.user_library
     if refresh:
         w.refresh()
+    from time import monotonic
+    from PySide6.QtTest import QTest
+    deadline = monotonic() + 8
+    while (w._scan_active or w._scan_queued is not None) and monotonic() < deadline:
+        QTest.qWait(15)
     for it in w.items():
         if it.text(0) == name:
             return w, it

@@ -190,30 +190,31 @@ def scan(root) -> Node:
 
 
 def _fill(node: Node, depth: int, budget: list) -> None:
+    dirs, files = [], []
     try:
-        entries = list(os.scandir(node.path))
+        with os.scandir(node.path) as entries:
+            for e in entries:
+                if budget[0] <= 0:
+                    break
+                # Bound even folders full of non-model files. Do not
+                # traverse symbolic links or Windows junctions.
+                budget[0] -= 1
+                if e.name.startswith("."):
+                    continue
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        if not getattr(Path, "is_junction", lambda _path: False)(Path(e.path)):
+                            dirs.append(e)
+                    elif e.name.lower().endswith(LIBRARY_SUFFIXES) and e.is_file():
+                        files.append(e)
+                except OSError:
+                    continue
     except OSError:
         node.missing = depth == 0
         return
-    dirs, files = [], []
-    for e in entries:
-        if budget[0] <= 0:
-            break
-        if e.name.startswith("."):
-            continue
-        try:
-            if e.is_dir():
-                dirs.append(e)
-            elif e.is_file() and e.name.lower().endswith(LIBRARY_SUFFIXES):
-                files.append(e)
-            else:
-                continue
-        except OSError:
-            continue
-        budget[0] -= 1
     for e in sorted(dirs, key=lambda e: _sort_key(e.name)):
         child = Node(e.name, Path(e.path), True)
-        if depth + 1 < MAX_DEPTH:
+        if depth + 1 < MAX_DEPTH and budget[0] > 0:
             _fill(child, depth + 1, budget)
         node.children.append(child)
     for e in sorted(files, key=lambda e: _sort_key(e.name)):

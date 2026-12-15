@@ -1893,12 +1893,6 @@ class ComponentsPanel(QWidget):
         custom.clicked.connect(window._on_insert_faceme_image)
         lay.addWidget(custom)
 
-        # «My Library»: your own folders of .igz components, as a tree
-        # (#1088, #354) — the library you keep, beside the one online.
-        from views.user_library import UserLibraryWidget
-        self.user_library = UserLibraryWidget(window)
-        lay.addWidget(self.user_library)
-
         # "In model": what THIS drawing contains, the way a components
         # tray usually lists it. The grid above is a library to insert
         # from; it says nothing about what you already have, which is what

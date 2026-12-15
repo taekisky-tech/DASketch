@@ -4749,5 +4749,6 @@
   "Loading component preview…": "컴포넌트 미리보기 불러오는 중…",
   "No preview available for this file.": "이 파일의 미리보기를 표시할 수 없습니다.",
   "Resize {panel}": "{panel} 높이 조절",
-  "Drag up or down to change the height. Double-click to restore the default height.": "위아래로 끌어 높이를 조절하세요. 두 번 클릭하면 기본 높이로 돌아갑니다."
+  "Drag up or down to change the height. Double-click to restore the default height.": "위아래로 끌어 높이를 조절하세요. 두 번 클릭하면 기본 높이로 돌아갑니다.",
+  "Reading library folders…": "라이브러리 폴더를 읽는 중…"
 }

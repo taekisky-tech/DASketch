@@ -249,7 +249,19 @@ def _widget(win):
     return win.tray.components.user_library
 
 
+def _wait_library(widget, start=True):
+    from time import monotonic
+    from PySide6.QtTest import QTest
+    if start and widget._scan_ticket == 0:
+        widget.refresh()
+    deadline = monotonic() + 10
+    while (widget._scan_active or widget._scan_queued is not None) and monotonic() < deadline:
+        QTest.qWait(20)
+    assert not widget._scan_active and widget._scan_queued is None
+
+
 def _row(widget, name):
+    _wait_library(widget)
     for it in widget.items():
         if it.text(0) == name:
             return it
@@ -265,6 +277,7 @@ def test_the_tray_shows_the_library_as_a_tree(library):
     try:
         w = _widget(win)
         w.refresh()
+        _wait_library(w)
         root = w.tree.topLevelItem(0)
         assert root.text(0) == library.name and root.isExpanded()
         assert [root.child(i).text(0) for i in range(root.childCount())] \
@@ -283,6 +296,7 @@ def test_an_empty_library_says_how_to_fill_it(library):
     try:
         w = _widget(win)
         w.refresh()
+        _wait_library(w)
         assert "Save to My Library" in w._hint.text()
     finally:
         _close(win)
@@ -294,6 +308,7 @@ def test_a_double_click_places_the_component(library):
     try:
         w = _widget(win)
         w.refresh()
+        _wait_library(w)
         before = len(win.viewport.scene.groups)
         w._on_double_click(_row(w, "Mesa"))
         tool = win.viewport.active_tool
@@ -317,6 +332,7 @@ def test_save_to_my_library_from_a_folder_row(library):
         scene.groups.append(comp)
         win.viewport.notify_scene_changed()
         w.refresh()
+        _wait_library(w)
         folder_row = _row(w, "Cocina")
         acts = {t: cb for t, cb, _tip in w.menu_actions(folder_row) if t}
         assert acts["Save Selected Component Here"] is None   # nothing picked
@@ -358,6 +374,7 @@ def test_a_drop_on_a_folder_moves_the_file(library):
     try:
         w = _widget(win)
         w.refresh()
+        _wait_library(w)
         w.move_rows(_row(w, "Cocina"), [_row(w, "Mesa")])
         assert (cocina / "Mesa.igz").exists()
         assert not (library / "Mesa.igz").exists()
@@ -375,6 +392,7 @@ def test_new_folder_and_rename_from_the_tree(library):
     try:
         w = _widget(win)
         w.refresh()
+        _wait_library(w)
         made = w.new_folder(library, "Exterior")
         assert made == library / "Exterior" and made.is_dir()
         w.rename(_row(w, "Mesa"), "Mesa de jardín")
@@ -391,8 +409,10 @@ def test_opening_a_folder_draws_the_pictures_it_shows(library):
     try:
         w = _widget(win)
         w.resize(300, 400)
+        w.setParent(None)
         w.show()
         w.refresh()
+        _wait_library(w)
         folder = _row(w, "Cocina")
         folder.setExpanded(False)
         w._thumb_timer.stop()
@@ -459,6 +479,7 @@ def test_skp_button_and_tree_place_as_one_component(library, tmp_path, monkeypat
     before = src.read_bytes()
     monkeypatch.setattr(file_dialogs, "getOpenFileName", lambda *_: (str(src), ""))
     panel._add_skp_btn.click()
+    _wait_library(panel)
     row, = panel.file_items()
     copied = Path(panel._key(row))
     assert copied == library / src.name
@@ -519,6 +540,7 @@ def test_selecting_a_library_file_previews_without_placing(library, monkeypatch,
     placements = []
     widget = UserLibraryWidget(SimpleNamespace(insert_library_file=placements.append))
     widget.show()
+    _wait_library(widget)
     row, = widget.file_items()
     original_loader = lib.load_component
     jobs = []
@@ -570,6 +592,7 @@ def test_preview_uses_latest_selection_and_handles_failed_read(library, monkeypa
     placements = []
     widget = UserLibraryWidget(SimpleNamespace(insert_library_file=placements.append))
     widget.show()
+    _wait_library(widget)
     a, b = widget.file_items()
     widget.tree.setCurrentItem(a)
     widget.tree.setCurrentItem(b)
@@ -622,6 +645,7 @@ def test_visible_skp_rows_get_thumbnails_without_selecting(library, monkeypatch)
     w = UserLibraryWidget(SimpleNamespace(insert_library_file=placements.append))
     w.resize(320, 335)
     w.show()
+    _wait_library(w)
     rows = {item.text(0): item for item in w.items()}
     assert not rows["closed"].isExpanded()
     rows["open"].setExpanded(True)
@@ -629,7 +653,7 @@ def test_visible_skp_rows_get_thumbnails_without_selecting(library, monkeypatch)
     target = lib.thumbnail_path(skp, PREVIEW_SIZE)
     timer = QElapsedTimer()
     timer.start()
-    while not target.is_file() and timer.elapsed() < 8000:
+    while (not target.is_file() or w._preview_active is not None) and timer.elapsed() < 8000:
         QTest.qWait(15)
     assert target.is_file(), drawn
     assert rows[skp.stem].icon(0).cacheKey() != before
@@ -637,3 +661,85 @@ def test_visible_skp_rows_get_thumbnails_without_selecting(library, monkeypatch)
     assert w._preview.isHidden() and placements == []
     assert skp.read_bytes() == b"fixture"
     w.close()
+
+def test_independent_dock_keeps_properties_responsive_during_slow_scan(
+        library, monkeypatch):
+    from threading import Event, get_ident
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDockWidget
+
+    pending, release = Event(), Event()
+    actual = lib.scan
+    callers = []
+    def slow(folder):
+        callers.append(get_ident())
+        pending.set()
+        if not release.wait(5):
+            raise OSError("test scan cancelled")
+        return actual(folder)
+    monkeypatch.setattr(lib, "scan", slow)
+    win = _window()
+    panel = _widget(win)
+    try:
+        assert panel._scan_ticket == 0
+        assert isinstance(win.user_library_dock, QDockWidget)
+        assert win.user_library_dock.widget() is panel
+        assert panel not in win.tray.components.findChildren(type(panel))
+        win._open_user_library_dock()
+        panel.refresh()
+        for _ in range(100):
+            if pending.is_set():
+                break
+            QTest.qWait(10)
+        assert pending.is_set()
+        assert callers and all(t != get_ident() for t in callers)
+        sections = win.tray.widget().widget()._layout
+        section = next(sections.itemAt(i).widget()
+                       for i in range(sections.count())
+                       if sections.itemAt(i).widget()._content is win.tray.components)
+        initial = section._btn.isChecked()
+        section._btn.click()
+        assert section._btn.isChecked() is (not initial)
+        section._btn.click()
+        assert section._btn.isChecked() is initial and panel._scan_active
+        release.set()
+        _wait_library(panel)
+        assert not callers or all(t != get_ident() for t in callers)
+    finally:
+        release.set()
+        _close(win)
+
+
+def test_large_skp_is_only_parsed_when_selected(library, monkeypatch):
+    from threading import Event
+    from PySide6.QtTest import QTest
+    from types import SimpleNamespace
+    from views.user_library import UserLibraryWidget, AUTOMATIC_PREVIEW_LIMIT
+
+    source = library / "Large.skp"
+    with source.open("wb") as fp:
+        fp.truncate(AUTOMATIC_PREVIEW_LIMIT + 1)
+    started = Event()
+    def load(path):
+        assert path == source
+        started.set()
+        return _box_component()
+    monkeypatch.setattr(lib, "load_component", load)
+    monkeypatch.setattr(lib, "thumbnail_cache", lambda: library / ".large-preview")
+    widget = UserLibraryWidget(SimpleNamespace())
+    widget.show()
+    _wait_library(widget)
+    item, = widget.file_items()
+    widget._draw_one_thumb()
+    for _ in range(80):
+        if widget._preview_active is None:
+            break
+        QTest.qWait(15)
+    assert not started.is_set()
+    widget.tree.setCurrentItem(item)
+    for _ in range(100):
+        if widget._preview_active is None:
+            break
+        QTest.qWait(15)
+    assert started.is_set() and not widget._preview.pixmap().isNull()
+    widget.close()
