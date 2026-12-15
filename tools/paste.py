@@ -14,25 +14,15 @@ from PySide6.QtGui import QVector3D
 
 from core.geometry import Face as PreviewFace
 from core.group import copy_group, translated_attrs
-from core.texture import face_uv_axes
 
 
-def _preview_attrs(attrs, off, face):
-    """Attrs for a preview face at the cursor offset. A POSITIONED texture's
-    world-anchored uvw map is shifted to follow the drag. A PLANAR texture
-    (no uvw — hand-painted faces, billboard figures) would be re-projected
-    at every cursor position and the image SWIMS through the model; the
-    renderer's planar projection is baked into a uvw here (same axes, rot,
-    sw/sh) so the image rides with the drag looking exactly as it did at
-    the original spot."""
+def _paste_attrs(attrs, off, original_loop):
+    """Use one source-anchored texture for both preview and the final stamp."""
     if not attrs:
         return None
-    t = attrs.get("texture")
-    if t and t.get("path") and not t.get("uvw"):
-        gu, cu, gv, cv = face_uv_axes(t, face.normal())   # the renderer's map
-        uvw = [gu.x(), gu.y(), gu.z(), cu, gv.x(), gv.y(), gv.z(), cv]
-        attrs = {**attrs, "texture": {**t, "uvw": uvw}}
-    return translated_attrs(attrs, off)
+    return translated_attrs(attrs, off,
+                            normal=lambda: PreviewFace(original_loop).normal())
+
 from core.history import (AddEdgeCommand, AddFaceCommand, Command,
                           CompoundCommand, InsertGroupCommand)
 from tools.base import Tool, ToolContext
@@ -185,9 +175,7 @@ class PasteTool(Tool):
                     commands.append(AddEdgeCommand(
                         lp[i] + off, lp[(i + 1) % n] + off))
         for loop, holes, *rest in self._clip["faces"]:
-            # Copied attrs travel onto the pasted face; a positioned texture's
-            # world-anchored UV map is re-fitted to the paste offset.
-            attrs = translated_attrs(rest[0], off) if rest and rest[0] else None
+            attrs = _paste_attrs(rest[0], off, loop) if rest else None
             commands.append(AddFaceCommand(
                 [p + off for p in loop],
                 holes=[[p + off for p in h] for h in holes] or None,
@@ -290,7 +278,7 @@ class PasteTool(Tool):
         for loop, holes, attrs in entries:
             face = PreviewFace([p + off for p in loop],
                                [[p + off for p in h] for h in holes])
-            face.attrs = _preview_attrs(attrs, off, face)
+            face.attrs = _paste_attrs(attrs, off, loop)
             faces.append(face)
         return faces
 

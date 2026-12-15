@@ -152,7 +152,7 @@ class FlipTool(Tool):
                          for h in f.holes] or None
                 cmds.append(AddFaceCommand(
                     loop, holes=holes, auto=False,
-                    attrs=transformed_attrs(f.attrs, m)))
+                    attrs=transformed_attrs(f.attrs, m, normal=f.normal)))
             for e in edges:
                 curve = getattr(e, "curve", None)
                 if curve is not None and curve not in id_map:

@@ -1401,7 +1401,7 @@ class MoveTool(Tool):
                         [v + d for v in f.vertices],
                         holes=[[v + d for v in h] for h in f.holes] or None,
                         auto=False,
-                        attrs=transformed_attrs(f.attrs, m),
+                        attrs=transformed_attrs(f.attrs, m, normal=f.normal),
                         interior=f.interior,
                     )
                     copied_faces.append(cmd)

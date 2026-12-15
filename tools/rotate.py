@@ -667,7 +667,7 @@ class RotateTool(ProtractorBase):
                             holes=[[m.map(v) for v in h] for h in f.holes]
                             or None,
                             auto=False,
-                            attrs=transformed_attrs(f.attrs, m),
+                            attrs=transformed_attrs(f.attrs, m, normal=f.normal),
                         )
                         cmds.append(face_cmd)
                         batch.append(face_cmd)

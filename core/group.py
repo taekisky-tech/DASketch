@@ -394,7 +394,7 @@ def _implicit_uvw(face, tex, minv):
     length = normal.length()
     if length < 1e-9:
         return None
-    gu, cu, gv, cv = face_uv_axes(tex, normal / length)
+    gu, cu, gv, cv = face_uv_axes({**tex, "uvw": None}, normal / length)
     return [gu.x(), gu.y(), gu.z(), float(cu),
             gv.x(), gv.y(), gv.z(), float(cv)]
 
@@ -414,17 +414,21 @@ def _remap_uvws(mesh, m, faces=None) -> None:
     # each ``np_affine`` builds numpy arrays, and the 480 textured faces of
     # an undo on Marco's plaza spent ~14 ms there alone (20-11).
     affine = None
-    for f in (mesh.faces if faces is None else faces):
-        t = f.attrs.get("texture") if f.attrs else None
-        uvw = t.get("uvw") if t else None
+
+    def mapped(tex):
+        nonlocal affine
+        uvw = tex.get("uvw")
         if not uvw or len(uvw) != 8:
-            uvw = _implicit_uvw(f, t, minv) if t else None
-            if uvw is None:
-                continue
+            uvw = _implicit_uvw(f, tex, minv)
+        if uvw is None:
+            return None
         if affine is None:
             affine = (np_affine(minv)[0], np_affine(m)[1])
-        f.attrs["texture"] = {**t, "uvw": _remapped_uvw(uvw, m, minv,
-                                                         affine)}
+        return _remapped_uvw(uvw, m, minv, affine)
+
+    for f in (mesh.faces if faces is None else faces):
+        if f.attrs and ("texture" in f.attrs or "back" in f.attrs):
+            f.attrs.update(_map_face_textures(f.attrs, mapped))
 
 
 def _remapped_uvw(uvw, m, minv, affine=None) -> list:
@@ -783,39 +787,76 @@ def _transformed_mesh_walk(src: Mesh, m) -> Mesh:
     return new
 
 
-def transformed_attrs(attrs, m) -> dict:
-    """A copy of face ``attrs`` with the texture's world→UV affine map
-    (``uvw``) re-fitted for geometry mapped through ``m`` — the single-face
-    analogue of :func:`_remap_uvws` (g' = L⁻ᵀ·g, c' = c − g'·t). Used when a
-    transform duplicates loose faces (rotate-a-copy)."""
-    out = dict(attrs) if attrs else {}
-    t = out.get("texture")
-    uvw = t.get("uvw") if t else None
-    if not uvw or len(uvw) != 8:
-        return out
-    minv, ok = m.inverted()
-    if not ok:
-        return out
-    out["texture"] = {**t, "uvw": _remapped_uvw(uvw, m, minv)}
+def _map_face_textures(attrs, remap) -> dict:
+    """Replace just the image mapping of either explicitly painted side."""
+    out = dict(attrs or {})
+    back = out.get("back")
+    # A boolean back mirrors the front rather than carrying its own image.
+    for key, side in ((None, out), ("back", back)):
+        if not isinstance(side, dict):
+            continue
+        tex = side.get("texture")
+        if not isinstance(tex, dict) or not tex.get("path"):
+            continue
+        uvw = remap(tex)
+        if uvw is None:
+            continue
+        updated = {**tex, "uvw": uvw}
+        if key is None:
+            out["texture"] = updated
+        else:
+            out[key] = {**side, "texture": updated}
     return out
 
 
-def translated_attrs(attrs, delta) -> dict:
-    """A copy of face ``attrs`` re-anchored for geometry moved by ``delta``:
-    the texture's world→UV affine map (``uvw``) is position-anchored, so its
-    constant term must follow the translation (the gradient is unchanged) or
-    the texture stays behind while the face moves."""
-    out = dict(attrs) if attrs else {}
-    t = out.get("texture")
-    uvw = t.get("uvw") if t else None
+def _copy_uvw(tex, normal=None):
+    """Use the fitted mapping, or bake the source face's planar projection."""
+    uvw = tex.get("uvw")
     if uvw and len(uvw) == 8:
+        return uvw
+    if callable(normal):
+        normal = normal()
+    if normal is None or normal.lengthSquared() < 1e-18:
+        return None
+    from core.texture import face_uv_axes
+    u, a, v, b = face_uv_axes({**tex, "uvw": None}, normal.normalized())
+    return [u.x(), u.y(), u.z(), a, v.x(), v.y(), v.z(), b]
+
+
+def transformed_attrs(attrs, m, *, normal=None) -> dict:
+    """Copy the mapping with the geometry; normal is optional and lazy."""
+    affine = None
+    inverse = None
+
+    def remap(tex):
+        nonlocal affine, inverse
+        uvw = _copy_uvw(tex, normal)
+        if uvw is None:
+            return None
+        if affine is None:
+            inverse, ok = m.inverted()
+            if not ok:
+                return None
+            affine = (np_affine(inverse)[0], np_affine(m)[1])
+        return _remapped_uvw(uvw, m, inverse, affine)
+
+    return _map_face_textures(attrs, remap)
+
+
+def translated_attrs(attrs, delta, *, normal=None) -> dict:
+    """Carry either face texture through a translation, without changing size."""
+    def remap(tex):
+        uvw = _copy_uvw(tex, normal)
+        if uvw is None:
+            return None
         new = list(uvw)
         for base in (0, 4):
             gx, gy, gz, c = uvw[base:base + 4]
             new[base + 3] = c - (gx * delta.x() + gy * delta.y()
                                  + gz * delta.z())
-        out["texture"] = {**t, "uvw": new}
-    return out
+        return new
+
+    return _map_face_textures(attrs, remap)
 
 
 def copy_group(group, delta=None, _in_definition=False):
