@@ -1437,6 +1437,8 @@ class MainWindow(QMainWindow):
                 wa = QWidgetAction(menu)
                 wa.setDefaultWidget(panel)
                 menu.addAction(wa)
+                if key == "dimension_style":
+                    menu.aboutToShow.connect(self.dimstyle_panel.refresh_fixed_text)
                 btn.setMenu(menu)
             panels_tb.addWidget(btn)
             self._icon_actions.append((btn, key))

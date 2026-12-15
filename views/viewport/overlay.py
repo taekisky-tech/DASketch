@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF, QVector3D
 from core.i18n import tr
 from core.snap import SnapResult
+from views.viewport._dimension_text import dimension_text_transform
 from views.viewport._support import (label_clear_of, EDIT_BOX_PAD_MIN_PX,
                                      EDIT_BOX_PAD_MAX_PX, EDIT_BOX_PAD_RATIO,
                                      shown_guides, _point_in_screen_hull)
@@ -778,11 +779,17 @@ class OverlayMixin:
             if mid is not None and not self._occluded_on_screen(mid_world):
                 text = dim.display_text(
                     self._format_dim_value(dim.value(), style))
+                transform = dimension_text_transform(self, dim, mid, style, (ap, bp))
+                if transform is None:
+                    continue
+                painter.save()
+                painter.setWorldTransform(transform, True)
                 painter.setFont(font)
                 painter.setPen(QPen(QColor(255, 255, 255, 230)))
-                painter.drawText(QPointF(mid[0] + 5, mid[1] - 4), text)
+                painter.drawText(QPointF(5, -4), text)
                 painter.setPen(QPen(ink))
-                painter.drawText(QPointF(mid[0] + 4, mid[1] - 5), text)
+                painter.drawText(QPointF(4, -5), text)
+                painter.restore()
 
     @staticmethod
     def _format_dim_value(metres: float, style: dict) -> str:

@@ -4330,6 +4330,30 @@ class DimensionStylePanel(QWidget):
         self._base_step.valueChanged.connect(self._apply)
         grid.addWidget(self._base_step, 6, 1)
 
+        self._fixed_text = QCheckBox(tr("Lock dimension text direction"))
+        self._fixed_text.setObjectName("dimension_fixed_text_direction")
+        self._fixed_text.setToolTip(tr(
+            "Keep dimension text on its drawing plane instead of facing the camera."))
+        self.refresh_fixed_text()
+        self._fixed_text.toggled.connect(self._set_fixed_text)
+        grid.addWidget(self._fixed_text, 7, 0, 1, 2)
+
+    def refresh_fixed_text(self) -> None:
+        # The window can load another document without rebuilding this panel.
+        blocked = self._fixed_text.blockSignals(True)
+        try:
+            self._fixed_text.setChecked(bool(self._style().get("fixed_text_direction", False)))
+        finally:
+            self._fixed_text.blockSignals(blocked)
+
+    def _set_fixed_text(self, checked: bool) -> None:
+        style = self._style()
+        if bool(style.get("fixed_text_direction", False)) == checked:
+            return
+        style["fixed_text_direction"] = checked
+        self._window.viewport.scene.version += 1
+        self._window.viewport.notify_scene_changed()
+
     def _style(self) -> dict:
         return self._window.viewport.scene.dimension_style
 

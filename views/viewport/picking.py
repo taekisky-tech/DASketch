@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import math
 import time as _time_mod
+from PySide6.QtCore import QPointF
 from PySide6.QtGui import QFont, QFontMetrics, QVector3D, QVector4D
+from views.viewport._dimension_text import dimension_text_transform
 from views.viewport._support import (_PERF, _NO_SPAN_GRID, _SPAN_GRID_MIN,
                                      _plog, _active_cut, _snap_context_of,
                                      _inst_proto_of, _PickWarm,
@@ -2311,11 +2313,16 @@ class PickingMixin:
                 continue
             text = dim.display_text(
                 self._format_dim_value(dim.value(), style))
+            transform = dimension_text_transform(self, dim, mid, style)
+            if transform is None:
+                continue
+            inverse, ok = transform.inverted()
+            if not ok:
+                continue
+            p = inverse.map(QPointF(screen_x, screen_y))
             # The ink at (+4, -5) and its white halo at (+5, -4), 3 px slack.
-            x0, base = mid[0] + 4, mid[1] - 5
-            if (x0 - 3 <= screen_x <= x0 + fm.horizontalAdvance(text) + 4
-                    and base - fm.ascent() - 3 <= screen_y
-                    <= base + fm.descent() + 4):
+            if (1 <= p.x() <= 8 + fm.horizontalAdvance(text)
+                    and -8 - fm.ascent() <= p.y() <= -1 + fm.descent()):
                 return dim
         return None
 

@@ -519,6 +519,8 @@
  "Dimension": "치수",
  "Dimension color": "치수 색상",
  "Dimension style": "치수 스타일",
+ "Lock dimension text direction": "문자 방향 고정",
+ "Keep dimension text on its drawing plane instead of facing the camera.": "카메라를 돌려도 치수 문자가 도면의 평면과 방향에 맞춰 표시됩니다.",
  "Dimensions": "치수",
  "Discard current drawing and open another?": "현재 도면을 버리고 다른 도면을 열까요?",
  "Discard current drawing?": "현재 도면을 버릴까요?",
