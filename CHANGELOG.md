@@ -4,6 +4,13 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.2.4]
+
+- 치수 문자를 치수선 위 중앙에 표시하고, 더블클릭 편집과 천 단위 콤마를 지원합니다.
+- 치수 스타일에서 문자 방향 고정과 화살표·사선 크기를 각각 설정하고 IGZ에 저장할 수 있습니다.
+- 매핑한 면을 이동 복사하거나 붙여넣어도 원본과 같은 텍스처 위치·방향을 유지합니다.
+- B (페인트) 또는 사용자 지정 페인트 단축키로 우측 속성의 재질을 바로 열 수 있습니다.
+
 ## [1.2.3]
 
 - PURGE(Shift+P): 미사용 레이어, 재질, 모델 안의 미배치 컴포넌트를 미리 확인하고 정리합니다. 외부 라이브러리 원본은 삭제하지 않습니다.
