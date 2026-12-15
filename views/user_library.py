@@ -18,8 +18,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal, Slot
+from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QMenu, QMessageBox, QStyle, QToolButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -37,6 +37,37 @@ ROWS = 7
 PATH_ROLE = Qt.UserRole
 DIR_ROLE = Qt.UserRole + 1
 ROOT_ROLE = Qt.UserRole + 2
+PREVIEW_SIZE = 320
+PREVIEW_DISPLAY = 174
+
+
+class _PreviewSignals(QObject):
+    ready = Signal(object, object, object)
+
+
+class _PreviewJob(QRunnable):
+    """Load one private scene and paint only a thread-safe QImage."""
+    def __init__(self, path, key, signals):
+        super().__init__()
+        self.path = path
+        self.key = key
+        self.signals = signals
+
+    def run(self):
+        image = QImage()
+        try:
+            from views.component_thumbs import preview_image
+            component = lib.load_component(self.path)
+            if component is not None:
+                image = preview_image(component, PREVIEW_SIZE)
+        except Exception:
+            # A missing, corrupt or unsupported file is not a document edit.
+            pass
+        try:
+            self.signals.ready.emit(self.path, self.key, image)
+        except RuntimeError:
+            # Qt may already be tearing down the application.
+            pass
 
 
 class LibraryTree(SideTree):
@@ -138,6 +169,31 @@ class UserLibraryWidget(QWidget):
             self._schedule_thumbs)
         lay.addWidget(self.tree)
 
+        self._preview = QLabel()
+        self._preview.setObjectName("user_library_preview")
+        self._preview.setAlignment(Qt.AlignCenter)
+        self._preview.setWordWrap(True)
+        self._preview.setMinimumHeight(PREVIEW_DISPLAY)
+        self._preview.setMaximumHeight(PREVIEW_DISPLAY)
+        self._preview.setStyleSheet(
+            "QLabel#user_library_preview { background: #eef2f5; color: #263946;"
+            " border: 1px solid #9caeb9; border-radius: 5px; }")
+        self._preview.setAccessibleName(tr("Component preview"))
+        self._preview.hide()
+        lay.addWidget(self._preview)
+        self._preview_name = QLabel()
+        self._preview_name.setWordWrap(True)
+        self._preview_name.setTextFormat(Qt.PlainText)
+        self._preview_name.hide()
+        lay.addWidget(self._preview_name)
+        self._preview_active = None
+        self._preview_wanted = None
+        self._preview_displayed = None
+        # The worker keeps this alive even if the panel is closed first.
+        self._preview_signals = _PreviewSignals()
+        self._preview_signals.ready.connect(self._preview_ready, Qt.QueuedConnection)
+        self.tree.currentItemChanged.connect(self._request_preview)
+
         self._hint = QLabel("")
         self._hint.setWordWrap(True)
         self._hint.setEnabled(False)
@@ -204,6 +260,8 @@ class UserLibraryWidget(QWidget):
 
     def _rebuild(self, _text=None) -> None:
         tree = self.tree
+        current = tree.currentItem()
+        selected = self._key(current) if current is not None else None
         tree.clear()
         text = self._search.text()
         shown = 0
@@ -225,6 +283,11 @@ class UserLibraryWidget(QWidget):
         else:
             self._hint.setText("")
         self._hint.setVisible(bool(self._hint.text()))
+        if selected is not None:
+            for item in self.file_items():
+                if self._key(item) == selected:
+                    tree.setCurrentItem(item)
+                    break
         self._schedule_thumbs()
 
     def _add(self, parent, node, root=False):
@@ -243,9 +306,14 @@ class UserLibraryWidget(QWidget):
             item.setFlags(item.flags() | Qt.ItemIsDropEnabled)
         else:
             if node.path.suffix.lower() == lib.SKP_SUFFIX:
-                item.setIcon(0, self.style().standardIcon(QStyle.SP_FileIcon))
-                # Listing a folder must not parse potentially huge SKP files.
-                item.setData(0, Qt.UserRole + 3, True)
+                # Uncached SKP rows get a placeholder until they are visible
+                # and a background thumbnail worker can read them.
+                cached = lib.thumbnail_path(node.path, PREVIEW_SIZE)
+                if cached is not None and cached.is_file():
+                    item.setIcon(0, QIcon(str(cached)))
+                    item.setData(0, Qt.UserRole + 3, True)
+                else:
+                    item.setIcon(0, self.style().standardIcon(QStyle.SP_FileIcon))
             else:
                 item.setIcon(0, self._blank_icon())
             item.setToolTip(0, str(node.path))
@@ -299,12 +367,24 @@ class UserLibraryWidget(QWidget):
         return None
 
     def _draw_one_thumb(self) -> None:
+        if self._preview_active is not None:
+            self._thumb_timer.stop()
+            return
         it = self._visible_unpictured()
         if it is None:
             self._thumb_timer.stop()
             return
+        path = Path(self._key(it))
+        if path.suffix.lower() == lib.SKP_SUFFIX and not self.tree.isVisible():
+            self._thumb_timer.stop()
+            return
         it.setData(0, Qt.UserRole + 3, True)
-        icon = self.picture(Path(self._key(it)))
+        if path.suffix.lower() == lib.SKP_SUFFIX:
+            key = lib.thumbnail_path(path, PREVIEW_SIZE)
+            if key is not None:
+                self._start_preview_job(path, key)
+            return
+        icon = self.picture(path)
         if icon is not None:
             it.setIcon(0, icon)
 
@@ -331,6 +411,86 @@ class UserLibraryWidget(QWidget):
         except OSError:
             pass
         return QIcon(pm)
+
+    # ---- selected-file preview -----------------------------------------
+    def _request_preview(self, item, _previous=None):
+        self._preview_displayed = None
+        self._preview_wanted = None
+        if item is None or item.data(0, DIR_ROLE):
+            self._preview.hide()
+            self._preview_name.hide()
+            return
+        path = Path(self._key(item))
+        key = lib.thumbnail_path(path, PREVIEW_SIZE)
+        self._preview_wanted = (path, key)
+        self._preview_name.setText(path.name)
+        self._preview_name.setToolTip(str(path))
+        self._preview_name.show()
+        self._preview.show()
+        self._preview.setText(tr("Loading component preview…"))
+        self._start_preview()
+
+    def _start_preview(self):
+        if (self._preview_wanted is None or self._preview_active is not None
+                or self._preview_wanted == self._preview_displayed):
+            return
+        path, key = self._preview_wanted
+        if key is None:
+            self._show_preview(QImage())
+            return
+        if key.is_file():
+            image = QImage(str(key))
+            if not image.isNull():
+                self._show_preview(image)
+                return
+        self._start_preview_job(path, key)
+
+    def _start_preview_job(self, path, key):
+        self._preview_active = (path, key)
+        self._thumb_timer.stop()
+        QThreadPool.globalInstance().start(_PreviewJob(
+            path, key, self._preview_signals))
+
+    @Slot(object, object, object)
+    def _preview_ready(self, path, key, image):
+        self._preview_active = None
+        latest = lib.thumbnail_path(path, PREVIEW_SIZE)
+        if latest == key and not image.isNull():
+            try:
+                key.parent.mkdir(parents=True, exist_ok=True)
+                image.save(str(key), "PNG")
+            except OSError:
+                pass
+            for row in self.file_items():
+                if lib.same_path(self._key(row), path):
+                    row.setIcon(0, QIcon(QPixmap.fromImage(image)))
+                    row.setData(0, Qt.UserRole + 3, True)
+                    break
+        self._schedule_thumbs()
+        if self._preview_wanted != (path, key):
+            self._start_preview()
+            return
+        # A file edited while a preview was being rendered no longer has
+        # the same disk identity; never display the older contents.
+        if latest != key:
+            self._preview_wanted = (path, latest)
+            self._start_preview()
+        else:
+            self._show_preview(image)
+
+    def _show_preview(self, image):
+        self._preview_displayed = self._preview_wanted
+        if image.isNull():
+            self._preview.setText(tr("No preview available for this file."))
+            return
+        pixmap = QPixmap.fromImage(image)
+        self._preview.setPixmap(pixmap.scaled(
+            PREVIEW_DISPLAY, PREVIEW_DISPLAY, Qt.KeepAspectRatio,
+            Qt.SmoothTransformation))
+        row = self.tree.currentItem()
+        if row is not None and not row.data(0, DIR_ROLE):
+            row.setIcon(0, QIcon(pixmap))
+            row.setData(0, Qt.UserRole + 3, True)
 
     # ---- acting ---------------------------------------------------------
     def _on_double_click(self, item, _col=0) -> None:

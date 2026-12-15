@@ -494,3 +494,146 @@ def test_skp_button_and_tree_place_as_one_component(library, tmp_path, monkeypat
     assert list(win.viewport.scene.groups) == original
     win._saved_version = win.viewport.scene.version
     win.close()
+
+@pytest.mark.parametrize("extension", ["igz", "skp"])
+def test_selecting_a_library_file_previews_without_placing(library, monkeypatch,
+                                                         extension):
+    from PySide6.QtCore import QElapsedTimer
+    from PySide6.QtTest import QTest
+    from formats import skp
+    from views.user_library import UserLibraryWidget, PREVIEW_SIZE
+    from threading import get_ident
+    from types import SimpleNamespace
+
+    app = QApplication.instance() or QApplication([])
+    cache = library / ".thumb-test"
+    monkeypatch.setattr(lib, "thumbnail_cache", lambda: cache)
+    if extension == "skp":
+        if not any(ok for _, ok in skp.backends_status()):
+            pytest.skip("OpenSKP not available")
+        src = Path(__file__).with_name("data") / "test_export.skp"
+        source = lib.register_skp(src, library)
+    else:
+        source = _igz(library / "Sample.igz")
+    before = source.read_bytes()
+    placements = []
+    widget = UserLibraryWidget(SimpleNamespace(insert_library_file=placements.append))
+    widget.show()
+    row, = widget.file_items()
+    original_loader = lib.load_component
+    jobs = []
+    def spy(path):
+        jobs.append((path, get_ident()))
+        return original_loader(path)
+    monkeypatch.setattr(lib, "load_component", spy)
+    widget.tree.setCurrentItem(row)
+    timer = QElapsedTimer()
+    timer.start()
+    while widget._preview.pixmap().isNull() and timer.elapsed() < 12000:
+        QTest.qWait(15)
+    assert not widget._preview.pixmap().isNull(), widget._preview.text()
+    image = widget._preview.pixmap().toImage()
+    assert any(image.pixelColor(x, y).alpha()
+               for x in range(0, image.width(), 6)
+               for y in range(0, image.height(), 6))
+    assert (source, get_ident()) not in [job for job in jobs if job[0] == source] \
+        or extension == "igz"  # its pre-existing small tree icon may be synchronous
+    assert any(path == source and thread != get_ident() for path, thread in jobs)
+    assert lib.thumbnail_path(source, PREVIEW_SIZE).is_file()
+    assert placements == [] and source.read_bytes() == before
+    widget.tree.setCurrentItem(row.parent())
+    assert widget._preview.isHidden()
+    widget.close()
+
+
+def test_preview_uses_latest_selection_and_handles_failed_read(library, monkeypatch):
+    from threading import Event
+    from PySide6.QtCore import QElapsedTimer
+    from PySide6.QtTest import QTest
+    from views.user_library import UserLibraryWidget, DIR_ROLE
+    from types import SimpleNamespace
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(lib, "thumbnail_cache", lambda: library / ".preview-test")
+    paths = [library / "A.skp", library / "B.skp"]
+    for path in paths:
+        path.write_bytes(b"fixture")
+    ready = Event()
+    original = _box_component()
+    def load(path):
+        if path == paths[0]:
+            if not ready.wait(3):
+                raise RuntimeError("test timed out")
+            return original
+        raise ValueError("unreadable")
+    monkeypatch.setattr(lib, "load_component", load)
+    placements = []
+    widget = UserLibraryWidget(SimpleNamespace(insert_library_file=placements.append))
+    widget.show()
+    a, b = widget.file_items()
+    widget.tree.setCurrentItem(a)
+    widget.tree.setCurrentItem(b)
+    ready.set()
+    timer = QElapsedTimer()
+    timer.start()
+    while widget._preview_active is not None and timer.elapsed() < 7000:
+        QTest.qWait(15)
+    assert widget._preview_active is None
+    assert widget._preview_name.text() == "B.skp"
+    assert widget._preview.pixmap().isNull() and "No preview" in widget._preview.text()
+    assert placements == []
+    widget.close()
+
+
+def test_edge_only_component_can_be_previewed():
+    from core.mesh import Mesh
+    from core.group import Group
+    from views.component_thumbs import preview_image
+    mesh = Mesh()
+    mesh.add_edge(V(0, 0), V(2, 0))
+    mesh.add_edge(V(2, 0), V(2, 3))
+    image = preview_image(Group(mesh), 180)
+    assert any(image.pixelColor(x, y).alpha()
+               for x in range(image.width()) for y in range(image.height()))
+
+def test_visible_skp_rows_get_thumbnails_without_selecting(library, monkeypatch):
+    from PySide6.QtCore import QElapsedTimer
+    from PySide6.QtTest import QTest
+    from types import SimpleNamespace
+    from views.user_library import UserLibraryWidget, PREVIEW_SIZE
+    from threading import get_ident
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(lib, "thumbnail_cache", lambda: library / ".preview-test")
+    root = library / "open"
+    child = library / "closed"
+    root.mkdir()
+    child.mkdir()
+    skp = root / "SKP visible.skp"
+    ignored = child / "SKP hidden.skp"
+    for p in (skp, ignored):
+        p.write_bytes(b"fixture")
+    drawn = []
+    def load(p):
+        drawn.append((p, get_ident()))
+        return _box_component()
+    monkeypatch.setattr(lib, "load_component", load)
+    placements = []
+    w = UserLibraryWidget(SimpleNamespace(insert_library_file=placements.append))
+    w.resize(320, 335)
+    w.show()
+    rows = {item.text(0): item for item in w.items()}
+    assert not rows["closed"].isExpanded()
+    rows["open"].setExpanded(True)
+    before = rows[skp.stem].icon(0).cacheKey()
+    target = lib.thumbnail_path(skp, PREVIEW_SIZE)
+    timer = QElapsedTimer()
+    timer.start()
+    while not target.is_file() and timer.elapsed() < 8000:
+        QTest.qWait(15)
+    assert target.is_file(), drawn
+    assert rows[skp.stem].icon(0).cacheKey() != before
+    assert drawn and all(p == skp and t != get_ident() for p, t in drawn)
+    assert w._preview.isHidden() and placements == []
+    assert skp.read_bytes() == b"fixture"
+    w.close()

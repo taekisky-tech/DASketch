@@ -442,7 +442,11 @@ def load_component(path):
     the file cannot be read."""
     from core.insert import component_from_scene
     from core.scene import Scene
-    from formats import igz
+    from formats import igz, skp
+    path = Path(path)
     temp = Scene()
-    igz.load_into(temp, Path(path))
-    return component_from_scene(temp, Path(path).stem)
+    if path.suffix.lower() == SKP_SUFFIX:
+        skp.load_skp(temp, path)
+    else:
+        igz.load_into(temp, path)
+    return component_from_scene(temp, path.stem)

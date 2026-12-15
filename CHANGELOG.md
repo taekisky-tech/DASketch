@@ -4,6 +4,11 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.2.1]
+
+- 내 라이브러리 파일 목록의 이름 옆에 컴포넌트 모양을 표시합니다. 한 번 클릭하면 더 큰 미리보기를 표시합니다.
+- 큰 파일은 백그라운드에서 읽고, 미리보기는 원본과 현재 도면을 변경하지 않습니다.
+
 ## [1.2.0]
 
 - 컴포넌트 → 내 라이브러리에서 SketchUp(.skp) 파일을 직접 등록하고 배치할 수 있습니다.

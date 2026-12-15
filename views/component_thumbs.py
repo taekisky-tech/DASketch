@@ -16,7 +16,7 @@ import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 
 #: Icon side, in pixels.
 SIZE = 40
@@ -162,7 +162,45 @@ def draw_thumbnail(definition, sig, size: int = SIZE) -> QPixmap:
     return pm
 
 
-def _draw(definition, size: int) -> QPixmap:
+def preview_image(definition, size: int) -> QImage:
+    """Render a file preview on a worker thread without a pixmap or GL."""
+    image = _draw(definition, size, raster=True)
+    if any(mesh.faces for mesh, _m, _paint in _placements(definition)):
+        return image
+    segments = []
+    parts = list(_placements(definition))
+    total = sum(len(mesh.edges) for mesh, _m, _paint in parts)
+    stride = max(1, math.ceil(total / MAX_FACES))
+    for mesh, matrix, _paint in parts:
+        for edge in mesh.edges[::stride]:
+            if edge.hidden or len(segments) >= MAX_FACES:
+                continue
+            pts = (edge.v0.position, edge.v1.position)
+            if matrix is not None:
+                pts = (matrix.map(pts[0]), matrix.map(pts[1]))
+            segments.append([p.toTuple() for p in pts])
+    if not segments:
+        return image
+    xyz = np.array(segments, dtype=np.float64)
+    plane = np.stack((xyz @ _R, -(xyz @ _U)), axis=-1)
+    plane = plane[np.isfinite(plane).all(axis=(1, 2))]
+    if not len(plane):
+        return image
+    lo, hi = plane.min(axis=(0, 1)), plane.max(axis=(0, 1))
+    span = max(hi - lo)
+    if span <= 0:
+        return image
+    screen = (plane - (lo + hi) / 2) * (size * .87 / span) + size / 2
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(QPen(QColor("#437f9b"), max(1.35, size / 160)))
+    for a, b in screen:
+        painter.drawLine(QPointF(*a), QPointF(*b))
+    painter.end()
+    return image
+
+
+def _draw(definition, size: int, *, raster=False):
     """The picture, painted far to near.
 
     The per-face arithmetic runs in numpy over every face at once, in the
@@ -197,7 +235,8 @@ def _draw(definition, size: int) -> QPixmap:
             if rgb is None:
                 rgb = rgb_of[id(attrs)] = _rgb(attrs, paint)
             rgbs.append(rgb)
-    pm = QPixmap(size, size)
+    pm = (QImage(size, size, QImage.Format_ARGB32_Premultiplied) if raster
+          else QPixmap(size, size))
     pm.fill(Qt.transparent)
     if not lens:
         return pm
@@ -259,7 +298,7 @@ def _draw(definition, size: int) -> QPixmap:
     x0, x1 = float(xs.min()), float(xs.max())
     y0, y1 = float(ys.min()), float(ys.max())
     span = max(x1 - x0, y1 - y0) or 1.0
-    margin = 2.0
+    margin = size * .06 if raster else 2.0
     scale = (size - 2 * margin) / span
     ox = margin + (size - 2 * margin - (x1 - x0) * scale) / 2
     oy = margin + (size - 2 * margin - (y1 - y0) * scale) / 2
