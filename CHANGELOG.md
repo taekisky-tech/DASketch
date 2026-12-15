@@ -4,6 +4,12 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.2.5]
+
+- Windows에서 Codex 실사화, 원본·결과 팝업과 이미지 크기·추론·원본 유지·프롬프트 설정을 추가했습니다.
+- 실사화와 설정을 이동 가능한 도구 모음으로 묶었습니다. Codex CLI가 없으면 실사화만 비활성화됩니다.
+- Gemini와 개인용 DAImage Studio는 포함하지 않습니다. 전송은 작업별로 확인합니다.
+
 ## [1.2.4]
 
 - 치수 문자를 치수선 위 중앙에 표시하고, 더블클릭 편집과 천 단위 콤마를 지원합니다.

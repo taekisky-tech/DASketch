@@ -854,6 +854,8 @@ class MainWindow(QMainWindow):
         # (saved on close); a fresh profile starts from the factory layout
         # blob when one is shipped. Restored AFTER every toolbar and dock
         # exists — saveState matches them by objectName.
+        from views.dasketch_render_tools import RenderTools, is_windows
+        self._render_tools = RenderTools(self) if is_windows() else None
         st = QSettings()
         state = st.value("ui/window_state")
         # A first run: the side tray takes the factory width once the
@@ -13854,6 +13856,12 @@ class MainWindow(QMainWindow):
 
     # ---- Window lifecycle ---------------------------------------------------
     def closeEvent(self, event) -> None:
+        tools = getattr(self, "_render_tools", None)
+        if tools and tools.dialog is not None and tools.dialog.running:
+            tools.dialog.raise_()
+            self.statusBar().showMessage("실사화 팝업에서 완료하거나 취소한 뒤 닫아 주세요.", 6000)
+            event.ignore()
+            return
         if getattr(self, "_open_in_progress", False):
             # A file is still loading into this window (#1269). What is
             # on screen is the loader's half-finished work, not the
