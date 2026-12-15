@@ -4,7 +4,18 @@ from __future__ import annotations
 
 import math
 
+from PySide6.QtCore import QPointF, QRectF
 from PySide6.QtGui import QTransform, QVector3D as V
+
+
+def dimension_text_layout(metrics, text):
+    """The baseline and hit rectangle, centred above the dimension line."""
+    width = metrics.horizontalAdvance(text)
+    x = -width / 2.0
+    y = -metrics.descent() - 4.0
+    return (QPointF(x, y),
+            QRectF(x - 3, y - metrics.ascent() - 3, width + 7,
+                   metrics.ascent() + metrics.descent() + 7))
 
 
 def dimension_text_axes(dim, points=None):

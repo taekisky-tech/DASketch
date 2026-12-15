@@ -57,7 +57,7 @@ def test_camera_orbits_leaving_fixed_text_on_line_and_selectable():
         line = (p1[0] - p0[0], p1[1] - p0[1])
         assert abs(u[0] * line[1] - u[1] * line[0]) < 0.01
         headings.append(math.atan2(u[1], u[0]))
-        ink_point = pose.map(QPointF(20, -9))
+        ink_point = pose.map(QPointF(0, -9))
         assert vp.pick_dimension_text(ink_point.x(), ink_point.y()) is dim
     assert max(headings) - min(headings) > 0.5
 
@@ -114,7 +114,7 @@ def test_fixed_text_uses_same_painter_path_at_multiple_angles(tmp_path):
         finally:
             painter.end()
         pose = _pose(vp, dim)
-        centre = pose.map(QPointF(24, -10))
+        centre = pose.map(QPointF(0, -10))
         hit = False
         for y in range(round(centre.y()) - 21, round(centre.y()) + 22):
             for x in range(round(centre.x()) - 21, round(centre.x()) + 22):

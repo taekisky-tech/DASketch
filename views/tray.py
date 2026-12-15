@@ -4338,6 +4338,34 @@ class DimensionStylePanel(QWidget):
         self._fixed_text.toggled.connect(self._set_fixed_text)
         grid.addWidget(self._fixed_text, 7, 0, 1, 2)
 
+        self._marker_sizes = {}
+        for row, key, label in ((8, "arrow_px", "Arrow size:"),
+                                (9, "tick_px", "Oblique tick size:")):
+            grid.addWidget(QLabel(tr(label)), row, 0)
+            size = self._marker_sizes[key] = QSpinBox()
+            size.setObjectName("dimension_" + key)
+            size.setRange(2, 80)
+            size.setSuffix(" px")
+            grid.addWidget(size, row, 1)
+            size.valueChanged.connect(lambda value, field=key: self._set_marker_size(field, value))
+        self.refresh_view_options()
+
+    def refresh_view_options(self) -> None:
+        from core.dimension import dimension_end_size
+        self.refresh_fixed_text()
+        style = self._style()
+        for field, widget in self._marker_sizes.items():
+            previous = widget.blockSignals(True)
+            try:
+                widget.setValue(dimension_end_size(style, field))
+            finally:
+                widget.blockSignals(previous)
+
+    def _set_marker_size(self, field: str, value: int) -> None:
+        self._style()[field] = int(value)
+        self._window.viewport.scene.version += 1
+        self._window.viewport.notify_scene_changed()
+
     def refresh_fixed_text(self) -> None:
         # The window can load another document without rebuilding this panel.
         blocked = self._fixed_text.blockSignals(True)

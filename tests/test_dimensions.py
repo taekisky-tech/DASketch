@@ -150,7 +150,7 @@ def test_format_dim_value_respects_units_and_precision():
     f = Viewport._format_dim_value
     assert f(4.0, {"units": "m", "decimals": 2}) == "4.00 m"
     assert f(4.0, {"units": "cm", "decimals": 0}) == "400 cm"
-    assert f(4.0, {"units": "mm", "decimals": 1}) == "4000.0 mm"
+    assert f(4.0, {"units": "mm", "decimals": 1}) == "4,000.0 mm"
 
 
 def test_dimension_style_survives_igz_round_trip(tmp_path):

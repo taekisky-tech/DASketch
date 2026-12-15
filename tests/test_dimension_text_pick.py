@@ -73,7 +73,7 @@ def test_the_text_of_a_vertical_dimension_can_be_clicked():
     # most of it lies further from the line than the pick threshold.
     win, vp, _flat, upright = _window()
     try:
-        x, y = _on_text(vp, upright, dx=4.0 + 2.5 * vp.pick_threshold_px)
+        x, y = _on_text(vp, upright, dx=1.6 * vp.pick_threshold_px)
         ap, bp = upright.line_points()
         a, b = vp._world_to_pixel(ap), vp._world_to_pixel(bp)
         # Too far from the dimension line for the line to take the click…

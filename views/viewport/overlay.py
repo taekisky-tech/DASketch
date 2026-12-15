@@ -11,7 +11,8 @@ from PySide6.QtCore import Qt, QPointF, QRectF
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF, QVector3D
 from core.i18n import tr
 from core.snap import SnapResult
-from views.viewport._dimension_text import dimension_text_transform
+from core.dimension import dimension_end_size
+from views.viewport._dimension_text import dimension_text_layout, dimension_text_transform
 from views.viewport._support import (label_clear_of, EDIT_BOX_PAD_MIN_PX,
                                      EDIT_BOX_PAD_MAX_PX, EDIT_BOX_PAD_RATIO,
                                      shown_guides, _point_in_screen_hull)
@@ -713,6 +714,11 @@ class OverlayMixin:
         font = QFont()
         font.setPointSize(int(style.get("font_size", 9)))
         font.setBold(True)
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+        ends = style.get("ends", "arrow") or "arrow"
+        arrow_px = dimension_end_size(style, "arrow_px")
+        tick_px = dimension_end_size(style, "tick_px")
         # A groups preview (Move/Rotate) moves no geometry until the commit:
         # the dimensions held by the movers' vertices are drawn where the
         # commit will put them, or they lagged behind the whole drag (#621).
@@ -745,7 +751,6 @@ class OverlayMixin:
             # document's default), oblique ticks, or nothing.
             dx, dy = pbp[0] - pap[0], pbp[1] - pap[1]
             ln = math.hypot(dx, dy)
-            ends = style.get("ends", "arrow") or "arrow"
             if ln > 1e-6 and ends != "none":
                 ux, uy = dx / ln, dy / ln
                 for (cx, cy), w, sign in ((pap, ap, 1.0), (pbp, bp, -1.0)):
@@ -755,14 +760,15 @@ class OverlayMixin:
                         # 45° to the line, «/» on a horizontal one, as on
                         # the sheet (composer.oblique_tick_angle); it was
                         # square to the line, not oblique (#741)
-                        k = 4.0 * math.sqrt(0.5)
+                        k = (tick_px / 2.0) * math.sqrt(0.5)
                         ox, oy = (ux + uy) * k, (uy - ux) * k
                         painter.drawLine(QPointF(cx - ox, cy - oy),
                                          QPointF(cx + ox, cy + oy))
                     else:
                         # tip at the end, wings trailing INTO the line
                         # (inside arrows: they point at the extension lines)
-                        L, half = 10.0, 2.2
+                        L = min(arrow_px, ln * 0.45)
+                        half = L * 0.22
                         bx, by = cx + sign * ux * L, cy + sign * uy * L
                         painter.save()
                         painter.setBrush(ink)
@@ -784,11 +790,11 @@ class OverlayMixin:
                     continue
                 painter.save()
                 painter.setWorldTransform(transform, True)
-                painter.setFont(font)
+                baseline, _hit = dimension_text_layout(fm, text)
                 painter.setPen(QPen(QColor(255, 255, 255, 230)))
-                painter.drawText(QPointF(5, -4), text)
+                painter.drawText(baseline + QPointF(1, 1), text)
                 painter.setPen(QPen(ink))
-                painter.drawText(QPointF(4, -5), text)
+                painter.drawText(baseline, text)
                 painter.restore()
 
     @staticmethod
@@ -796,10 +802,8 @@ class OverlayMixin:
         """Format a length (metres) per the dimension style: unit + precision
         (see :mod:`core.units` — metric, decimal or fractional imperial),
         with or without the unit symbol (#374)."""
-        from core.units import format_length
-        return format_length(metres, style.get("units", "m"),
-                             int(style.get("decimals", 2)),
-                             bool(style.get("show_unit", True)))
+        from core.dimension import format_dimension_value
+        return format_dimension_value(metres, style)
 
     #: Screen pixels between the occlusion samples of a long annotation
     #: line (``_draw_occluded_segment``), and the most samples it takes.

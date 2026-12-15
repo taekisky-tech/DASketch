@@ -35,6 +35,28 @@ from __future__ import annotations
 from PySide6.QtGui import QMatrix4x4, QVector3D
 
 
+DIMENSION_ARROW_PX = 10
+DIMENSION_TICK_PX = 8
+
+
+def dimension_end_size(style: dict, key: str) -> int:
+    """A document's arrow length or full oblique tick length, in screen px."""
+    default = DIMENSION_ARROW_PX if key == "arrow_px" else DIMENSION_TICK_PX
+    try:
+        return max(2, min(80, int(style.get(key, default))))
+    except (ValueError, TypeError, OverflowError):
+        return default
+
+
+def format_dimension_value(metres: float, style: dict) -> str:
+    """Group the measurement without altering it or literal custom text."""
+    from core.units import format_length
+    return format_length(metres, style.get("units", "m"),
+                         int(style.get("decimals", 2)),
+                         bool(style.get("show_unit", True)),
+                         group_thousands=True)
+
+
 #: Holds an endpoint remembers (see Dimension._live).
 _MAX_HOLDS = 8
 

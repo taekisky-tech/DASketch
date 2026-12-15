@@ -940,7 +940,11 @@ class SelectTool(Tool):
         edges; an edge selects itself plus its faces — and a GROUP opens for
         editing (Groups v2: draw, push, erase inside it)."""
         viewport = ctx.viewport
-        entity = self._pick(viewport, ctx.screen.x(), ctx.screen.y())
+        sx, sy = ctx.screen.x(), ctx.screen.y()
+        pick_value = getattr(viewport, "pick_dimension_text", None)
+        entity = pick_value(sx, sy) if callable(pick_value) else None
+        if entity is None:
+            entity = self._pick(viewport, sx, sy)
         if isinstance(entity, Group):
             # A 3D text too: double-click ENTERS it, as users expect (its
             # letters are groups); re-editing the text is the right-click's
@@ -982,7 +986,6 @@ class SelectTool(Tool):
             # Double-clicking the dimension text edits it; "<>"
             # stands for the measured value, and an empty text (or a bare
             # "<>") goes back to the automatic value.
-            from PySide6.QtWidgets import QInputDialog
             from core.i18n import tr
             from core.history import EditDimensionTextCommand
             fmt = getattr(viewport, "_format_dim_value", None)

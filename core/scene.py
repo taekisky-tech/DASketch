@@ -253,7 +253,8 @@ class Scene:
     dimension_style: dict = field(default_factory=lambda: {
         "decimals": 2, "units": "m", "font_size": 9, "color": [45, 55, 75],
         "norma": "iso", "base_step_mm": 8.0, "ends": "arrow",
-        "show_unit": True, "fixed_text_direction": False})
+        "show_unit": True, "fixed_text_direction": False,
+        "arrow_px": 10, "tick_px": 8})
     # Back-face tint override (RGB 0..1), e.g. adopted from an imported
     # .skp's style so unpainted faces read like they did for the author.
     # ``None`` = the viewport's default blue-grey.

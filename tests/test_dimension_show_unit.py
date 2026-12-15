@@ -55,7 +55,7 @@ def test_model_dimension_style_hides_the_unit():
     assert Viewport._format_dim_value(1.3, style) == "1.30"
     style["units"] = "mm"
     style["decimals"] = 0
-    assert Viewport._format_dim_value(1.3, style) == "1300"
+    assert Viewport._format_dim_value(1.3, style) == "1,300"
 
 
 def test_style_without_the_key_shows_the_unit():

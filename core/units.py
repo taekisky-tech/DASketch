@@ -121,21 +121,22 @@ def convert(value: float, from_unit: str, to_unit: str) -> float:
     return float(value) * a.factor / b.factor
 
 
-def _frac_inches(inches: float, decimals: int) -> str:
+def _frac_inches(inches: float, decimals: int, *, group_thousands=False) -> str:
     """``6.5`` → ``6 1/2``; ``0.75`` → ``3/4``; ``6.0`` → ``6``."""
     denom = _FRAC_DENOMS.get(max(0, min(4, int(decimals))), 16)
     total = Fraction(round(inches * denom)), denom
     q = Fraction(total[0], total[1])
     whole = int(q)
     rest = q - whole
+    whole_text = f"{whole:,}" if group_thousands else str(whole)
     if rest == 0:
-        return str(whole)
+        return whole_text
     if whole == 0:
         return f"{rest.numerator}/{rest.denominator}"
-    return f"{whole} {rest.numerator}/{rest.denominator}"
+    return f"{whole_text} {rest.numerator}/{rest.denominator}"
 
 
-def _fixed(value: float, n: int) -> str:
+def _fixed(value: float, n: int, *, group_thousands=False) -> str:
     """``value`` to ``n`` decimals the way a person rounds it: half up on
     the number as written (1.2345 m is 123.45 cm, shown to one decimal
     «123.5 cm», not the «123.4» of its binary 123.4499…), and never
@@ -144,12 +145,14 @@ def _fixed(value: float, n: int) -> str:
     if not math.isfinite(value):
         return f"{value}"
     exact = Decimal(f"{value:.12g}")
-    txt = f"{exact.quantize(Decimal(1).scaleb(-n), rounding=ROUND_HALF_UP):f}"
-    return txt[1:] if txt.startswith("-") and float(txt) == 0 else txt
+    rounded = exact.quantize(Decimal(1).scaleb(-n), rounding=ROUND_HALF_UP)
+    if rounded.is_zero():
+        rounded = rounded.copy_abs()
+    return format(rounded, ",f" if group_thousands else "f")
 
 
 def format_length(metres: float, units: str = "m", decimals: int = 2,
-                  show_unit: bool = True) -> str:
+                  show_unit: bool = True, *, group_thousands: bool = False) -> str:
     """``metres`` in ``units`` to ``decimals``. ``show_unit=False`` leaves
     the bare number — «1.30», not «1.30 m» — for drawings that state the
     unit once, in the title block or a note (#374, #637). Feet and inches
@@ -160,14 +163,14 @@ def format_length(metres: float, units: str = "m", decimals: int = 2,
     if not math.isfinite(metres):
         return "—"                       # never «nan m», never a crash
     if u == "in":
-        return f"{_fixed(metres / IN_M, n)}" + ('"' if show_unit else "")
+        return _fixed(metres / IN_M, n, group_thousands=group_thousands) + ('"' if show_unit else "")
     if u == "ft":
-        return f"{_fixed(metres / FT_M, n)}" + ("'" if show_unit else "")
+        return _fixed(metres / FT_M, n, group_thousands=group_thousands) + ("'" if show_unit else "")
     if u in ("ft-in", "ft-in-frac", "in-frac"):
         sign = "-" if metres < 0 else ""
         total_in = abs(metres) / IN_M
         if u == "in-frac":
-            txt = _frac_inches(total_in, n)
+            txt = _frac_inches(total_in, n, group_thousands=group_thousands)
             return (f"{sign if txt != '0' else ''}{txt}"
                     + ('"' if show_unit else ""))
         feet = int(total_in // 12)
@@ -177,17 +180,20 @@ def format_length(metres: float, units: str = "m", decimals: int = 2,
                 feet, inches = feet + 1, 0.0
             txt = f"{inches:.{n}f}"
             zero = feet == 0 and float(txt) == 0
-            return f"{'' if zero else sign}{feet}'{txt}\""
+            feet_text = f"{feet:,}" if group_thousands else str(feet)
+            return f"{'' if zero else sign}{feet_text}'{txt}\""
         txt = _frac_inches(inches, n)
         if txt == "12":
             feet, txt = feet + 1, "0"
         zero = feet == 0 and txt == "0"
-        return f"{'' if zero else sign}{feet}'{txt}\""
+        feet_text = f"{feet:,}" if group_thousands else str(feet)
+        return f"{'' if zero else sign}{feet_text}'{txt}\""
     row = UNITS.get(u)
     if row is not None and row.kind == "length" and u not in ("in", "ft"):
-        number = _fixed(metres / row.factor, n)
+        number = _fixed(metres / row.factor, n, group_thousands=group_thousands)
         return f"{number} {row.symbol}" if show_unit else number
-    return f"{_fixed(metres, n)} m" if show_unit else _fixed(metres, n)
+    number = _fixed(metres, n, group_thousands=group_thousands)
+    return f"{number} m" if show_unit else number
 
 
 def _length_per_metre(units: str) -> float:
