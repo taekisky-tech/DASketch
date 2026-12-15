@@ -4,6 +4,13 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.2.3]
+
+- PURGE(Shift+P): 미사용 레이어, 재질, 모델 안의 미배치 컴포넌트를 미리 확인하고 정리합니다. 외부 라이브러리 원본은 삭제하지 않습니다.
+- 투영 전환의 기본 단축키는 Ctrl+Alt+P로 이동했습니다. 사용자 지정 단축키 설정은 유지됩니다.
+- 이미지 재질을 입힌 면의 우클릭 메뉴에서 텍스처 배율과 회전 각도를 숫자로 입력할 수 있습니다. 기존 핀 편집도 유지합니다.
+- 프로그램 시작 시 새 버전이 있으면 업데이트를 선택할 수 있으며, 기존 단축키와 라이브러리 설정을 유지합니다.
+
 ## [1.2.2]
 
 - 내 라이브러리를 컴포넌트와 분리해 창 → 패널에서 따로 열 수 있습니다.
