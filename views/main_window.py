@@ -1589,6 +1589,7 @@ class MainWindow(QMainWindow):
 
         self._act_purge = QAction(tool_icon("purge"), tr("PURGE — Clean model…"), self)
         self._act_purge.setObjectName("purge_model")
+        self._act_purge.setShortcut(QKeySequence("Shift+P"))
         self._act_purge.setStatusTip(tr("Review and remove unused layers and materials."))
         set_tooltip(self._act_purge, tr("PURGE — Clean model…"))
         self._act_purge.triggered.connect(self._on_purge_model)
@@ -2277,7 +2278,7 @@ class MainWindow(QMainWindow):
         # projection toggle usually has no key at all, so it takes Shift+P —
         # the same "the tool that yields keeps Shift+key" rule as the
         # Protractor and the centre arc.
-        action_proj.setShortcut(QKeySequence("Shift+P"))
+        action_proj.setShortcut(QKeySequence("Ctrl+Alt+P"))
         action_proj.triggered.connect(
             lambda _c=False: self._toggle_projection())
         camera_menu.addAction(action_proj)

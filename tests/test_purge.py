@@ -328,3 +328,50 @@ def test_purge_cancel_is_read_only_then_both_undo_in_one_step(monkeypatch):
     assert "Unused material" in scene.materials
     assert len(scene.layers) == 3
     window.deleteLater()
+
+
+def test_unused_in_file_templates_keep_nested_model_references():
+    from core.kept_components import make_template, unused_templates
+    from core.scene import Scene
+    from core.group import Group
+    from core.mesh import Mesh
+
+    scene = Scene()
+    inside = Group(Mesh(), name="Nested")
+    inside.component = True
+    inside.xform = QMatrix4x4()
+    outer = Group(Mesh(), name="Placed")
+    outer.component = True
+    outer.xform = QMatrix4x4()
+    outer.children.append(inside)
+    spare = Group(Mesh(), name="Spare")
+    spare.component = True
+    scene.groups.append(outer)
+    scene.kept_components.extend(make_template(g) for g in (outer, inside, spare))
+    assert [g.name for g in unused_templates(scene)] == ["Spare"]
+
+
+def test_purge_removes_in_file_definition_only_when_checked(monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from views.purge_dialog import PurgeDialog
+    from core.group import Group
+    from core.mesh import Mesh
+
+    window = _window()
+    scene, _face = _purge_sample(window)
+    spare = Group(Mesh(), name="Spare")
+    spare.component = True
+    scene.kept_components.append(spare)
+    assert window._act_purge.shortcut().toString() == "Shift+P"
+    def accept(dialog):
+        assert not dialog.component_box.isChecked()
+        dialog.component_box.setChecked(True)
+        return QDialog.Accepted
+    monkeypatch.setattr(PurgeDialog, "exec", accept)
+    window._act_purge.trigger()
+    assert scene.kept_components == []
+    assert window.viewport.history.undo()
+    assert scene.kept_components == [spare]
+    assert window.viewport.history.redo()
+    assert scene.kept_components == []
+    window.deleteLater()

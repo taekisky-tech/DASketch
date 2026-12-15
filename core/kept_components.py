@@ -120,3 +120,22 @@ def numbered_name(name: str, taken) -> str:
     while f"{base} #{n}" in taken:
         n += 1
     return f"{base} #{n}"
+
+
+def unused_templates(scene) -> list:
+    """In-file definitions not reachable from placed model geometry."""
+    from core.purge import iter_groups
+
+    templates = list(scene.kept_components)
+    by_mesh = {id(t.mesh): t for t in templates}
+    pending = [id(g.mesh) for g in iter_groups(scene.groups)]
+    used = set()
+    while pending:
+        key = pending.pop()
+        if key in used:
+            continue
+        used.add(key)
+        template = by_mesh.get(key)
+        if template is not None:
+            pending.extend(id(g.mesh) for g in iter_groups(template.children))
+    return [t for t in templates if id(t.mesh) not in used]
