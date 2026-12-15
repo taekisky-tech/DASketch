@@ -69,6 +69,9 @@ try {
     $setup = Join-Path 'dist\installers' $name
     $sha256 = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
     "$sha256  $name" | Set-Content -LiteralPath "$setup.sha256" -Encoding ascii
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $version -eq '1.2.5') {
+        & .\scripts\verify_dasketch_125_upgrade.ps1 -NewSetup (Resolve-Path $setup).Path -Python $pythonExe -Version $version
+    }
     Write-Output (Resolve-Path $setup).Path
 } finally {
     Pop-Location
