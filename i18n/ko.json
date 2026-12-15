@@ -3734,6 +3734,8 @@
  "Remove from the list": "목록에서 제거",
  "Keep these measures in the list of this kind of piece (marked ★), in every document": "이 치수를 이 부재 종류의 목록에 보관(★ 표시), 모든 문서에서",
  "Show scenes as tabs": "장면을 탭으로 표시",
+  "{count} scenes imported": "장면 {count}개 가져옴",
+  "No new scenes; existing scenes kept": "새 장면 없음 (기존 장면 유지)",
  "This project's scenes as tabs under the view; a click shows one.": "이 프로젝트의 장면을 뷰 아래에 탭으로 표시합니다. 클릭하면 해당 장면을 보여 줍니다.",
  "One view": "뷰 1개",
  "Two views": "뷰 2개",

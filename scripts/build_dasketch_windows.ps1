@@ -72,6 +72,11 @@ try {
     if ($env:GITHUB_ACTIONS -eq 'true' -and $version -eq '1.2.5') {
         & .\scripts\verify_dasketch_125_upgrade.ps1 -NewSetup (Resolve-Path $setup).Path -Python $pythonExe -Version $version
     }
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $version -eq '1.2.6') {
+        & $pythonExe scripts/run_windows_tests.py -q tests/test_dasketch_render_default_prompt.py tests/test_skp_hidden_objects.py
+        if ($LASTEXITCODE) { throw 'Photoreal prompt or SKP scene regression failed' }
+        & .\scripts\verify_dasketch_126_upgrade.ps1 -NewSetup (Resolve-Path $setup).Path -Python $pythonExe -Version $version
+    }
     Write-Output (Resolve-Path $setup).Path
 } finally {
     Pop-Location

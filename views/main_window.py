@@ -12001,6 +12001,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(self, tr("Import SKP failed"), str(exc))
                 return False
             if payload is not None:
+                prior_doc = self._doc
+                prior_names = {v.name for v in self.viewport.scene.saved_views}
                 cmd = self._run_import(
                     lambda scene: skp_format.apply_payload(scene, payload,
                                                            progress=cb),
@@ -12017,15 +12019,27 @@ class MainWindow(QMainWindow):
                 if payload.get("empty"):
                     # A template or blank file (#103): say so, or an empty
                     # viewport reads as a failed import.
-                    self.statusBar().showMessage(tr(
-                        "{name} has no geometry — nothing to import.",
-                        name=skp.name), 8000)
+                    message = tr("{name} has no geometry — nothing to import.",
+                                 name=skp.name)
+                    duration = 8000
                 else:
                     # Keep the viewing direction, but frame the scene after
                     # import: the old camera may be far from the new geometry.
                     self._on_zoom_extents()
-                    self.statusBar().showMessage(
-                        tr("Imported {name}", name=skp.name), 3000)
+                    message = tr("Imported {name}", name=skp.name)
+                    duration = 3000
+                if self._doc is not prior_doc:
+                    prior_names.clear()
+                new_count = sum(v.name not in prior_names
+                                for v in self.viewport.scene.saved_views)
+                if new_count:
+                    self.set_scene_tabs(True)
+                    message += " · " + tr("{count} scenes imported", count=new_count)
+                    duration = 10000
+                elif payload.get("scenes"):
+                    message += " · " + tr("No new scenes; existing scenes kept")
+                    duration = 8500
+                self.statusBar().showMessage(message, duration)
                 return True
             dlg.close()   # the reader could not read it: said below
 
