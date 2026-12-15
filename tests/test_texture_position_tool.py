@@ -342,3 +342,136 @@ def test_the_protractor_sits_on_the_red_pin_with_its_zero_on_the_start_arm(viewp
     assert abs(math.degrees(math.atan2(cur.y(), cur.x())) - 30.0) < 1e-4
     tool.on_release(viewport)
     assert tool._protractor_segments(viewport) is None
+
+def _trigger_texture_menu(window, monkeypatch, label):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QMenu
+    from core.i18n import tr
+    found = []
+
+    def menu_exec(menu, _pos):
+        texture = next(a.menu() for a in menu.actions() if a.menu()
+                       and a.text() == tr("Edit texture"))
+        found.extend(a.text() for a in texture.actions())
+        next(a for a in texture.actions() if a.text() == tr(label)).trigger()
+
+    class CaptureMenu(QMenu):
+        def exec(self, pos):
+            return menu_exec(self, pos)
+
+    monkeypatch.setattr("views.main_window.QMenu", CaptureMenu)
+    window.show_viewport_context_menu(QPoint(50, 50))
+    assert tr("Position") in found
+    assert tr("Texture Scale…") in found
+    assert tr("Texture Rotation Angle…") in found
+
+
+def test_numeric_texture_context_menu_keeps_the_other_face_and_save(
+        monkeypatch, tmp_path):
+    from PySide6.QtGui import QImage
+    from core.scene import Scene
+    from formats import igz
+    from tools.texture_position import TextureMap
+    from views.main_window import MainWindow
+    import tools.texture_position as texture
+
+    image = tmp_path / "brick.png"
+    pixels = QImage(4, 4, QImage.Format_RGB32)
+    pixels.fill(0x8B5A2B)
+    assert pixels.save(str(image))
+    window = MainWindow()
+    vp = window.viewport
+    face = _textured_square(vp)
+    other = vp.scene.mesh.add_face([QVector3D(3, 0, 0), QVector3D(5, 0, 0),
+                                   QVector3D(5, 2, 0), QVector3D(3, 2, 0)])
+    raw = dict(TEX, path=str(image), sw=0.5, sh=0.25)
+    face.attrs["texture"] = dict(raw)
+    face.attrs["back"] = {"texture": dict(raw), "mat": "Back only"}
+    other.attrs["texture"] = dict(raw)
+    vp.scene.selection = {face}
+    vp._context_pixel = None
+    baseline = TextureMap.from_face(face, raw)
+    before = len(vp.history.undo_stack)
+    answers = {"scale": 2.0, "rotate": 37.5}
+    monkeypatch.setattr(texture, "ask_texture_adjustment",
+                        lambda _parent, kind: answers[kind])
+    _trigger_texture_menu(window, monkeypatch, "Texture Scale…")
+    scaled = TextureMap.from_face(face, face.attrs["texture"])
+    assert scaled.e_u.length() == pytest.approx(1.0)
+    assert scaled.e_v.length() == pytest.approx(0.5)
+    assert _close(scaled.uv_of(baseline.R), baseline.uv)
+    _trigger_texture_menu(window, monkeypatch, "Texture Rotation Angle…")
+    final = TextureMap.from_face(face, face.attrs["texture"])
+    assert final.e_u.length() == pytest.approx(1.0)
+    assert final.e_v.length() == pytest.approx(0.5)
+    cos = QVector3D.dotProduct(final.e_u.normalized(), baseline.e_u.normalized())
+    assert cos == pytest.approx(math.cos(math.radians(37.5)), abs=1e-6)
+    assert face.attrs["back"]["texture"] == other.attrs["texture"] == raw
+    assert len(vp.history.undo_stack) == before + 2
+
+    output = tmp_path / "adjusted.igz"
+    igz.save_scene(vp.scene, output)
+    restored = Scene()
+    igz.load_into(restored, output)
+    uv_maps = [f.attrs["texture"].get("uvw") for f in restored.mesh.faces
+               if "texture" in f.attrs]
+    assert face.attrs["texture"]["uvw"] in uv_maps
+    window._on_undo()
+    assert TextureMap.from_face(face, face.attrs["texture"]).e_u.toTuple() == (
+        scaled.e_u.toTuple())
+    window._on_undo()
+    assert face.attrs["texture"] == raw
+    window.deleteLater()
+
+
+def test_numeric_edit_cancel_noop_and_back_side(monkeypatch):
+    from views.main_window import MainWindow
+    import tools.texture_position as texture
+
+    window = MainWindow()
+    vp = window.viewport
+    face = _textured_square(vp)
+    face.attrs["back"] = {"texture": dict(TEX), "mat": "Brick"}
+    vp.scene.selection = {face}
+    vp._context_pixel = (22, 22)
+    monkeypatch.setattr("tools.paint.clicked_back_side", lambda *args: True)
+    monkeypatch.setattr(window, "_texture_context_point", lambda *_: None)
+    before = len(vp.history.undo_stack)
+    answers = iter((None, 1.0, -32.5))
+    monkeypatch.setattr(texture, "ask_texture_adjustment",
+                        lambda *_: next(answers))
+    window._on_texture_adjust("scale")
+    window._on_texture_adjust("scale")
+    assert len(vp.history.undo_stack) == before
+    window._on_texture_adjust("rotate")
+    assert face.attrs["texture"] == TEX
+    assert face.attrs["back"]["mat"] == "Brick"
+    assert len(face.attrs["back"]["texture"]["uvw"]) == 8
+    assert len(vp.history.undo_stack) == before + 1
+    window._on_undo()
+    assert face.attrs["back"]["texture"] == TEX
+    window.deleteLater()
+
+
+def test_numeric_edit_in_pin_tool_pivots_on_red_and_undoes(viewport, monkeypatch):
+    import tools.texture_position as texture
+
+    face = _textured_square(viewport)
+    tool = _begin(viewport, face)
+    pivot = tool.pins()[PIN_MOVE]
+    pivot_uv = tool.pin_uv[PIN_MOVE]
+    answers = iter((2.0, -22.5, None))
+    monkeypatch.setattr(texture, "ask_texture_adjustment",
+                        lambda *_: next(answers))
+    tool._numeric_transform(viewport, "scale")
+    assert tool.map.e_u.length() == pytest.approx(1.0)
+    assert _close(tool.pins()[PIN_MOVE].toTuple(), pivot.toTuple())
+    tool._numeric_transform(viewport, "rotate")
+    assert _tile_angle(tool) == pytest.approx(-22.5, abs=1e-4)
+    assert _close(tool.map.uv_of(pivot), pivot_uv)
+    tool._numeric_transform(viewport, "scale")
+    assert tool.undo_step()
+    assert _tile_angle(tool) == pytest.approx(0.0, abs=1e-4)
+    assert tool.undo_step()
+    assert not tool.changed()
+    tool.cancel(viewport)

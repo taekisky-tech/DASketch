@@ -98,6 +98,24 @@ def _rotated(vec: QVector3D, axis: QVector3D, angle: float) -> QVector3D:
             + axis * (QVector3D.dotProduct(axis, vec) * (1.0 - c)))
 
 
+def ask_texture_adjustment(parent, kind: str):
+    """Relative edit: 2.0 doubles the tile; an angle adds to its current turn."""
+    from PySide6.QtWidgets import QInputDialog
+
+    title = tr("Edit texture")
+    if kind == "scale":
+        value, ok = QInputDialog.getDouble(
+            parent, title, tr("Texture scale factor (2 = twice the size)"),
+            1.0, 0.001, 1000.0, 3)
+    elif kind == "rotate":
+        value, ok = QInputDialog.getDouble(
+            parent, title, tr("Texture rotation angle (degrees)"),
+            0.0, -360.0, 360.0, 2)
+    else:
+        raise ValueError(f"Unknown texture adjustment: {kind}")
+    return value if ok else None
+
+
 class TextureMap:
     """The working placement: an anchor ``R`` carrying UV ``(u_r, v_r)`` and
     the tile axes ``e_u``/``e_v`` on the face plane. Everything the pins do
@@ -125,6 +143,31 @@ class TextureMap:
         d = p - self.R
         return (self.uv[0] + QVector3D.dotProduct(g[0], d),
                 self.uv[1] + QVector3D.dotProduct(g[1], d))
+
+    def transformed(self, normal: QVector3D, *, scale=1.0,
+                    degrees=0.0, pivot_uv=None) -> "TextureMap | None":
+        """Scale the physical tile and rotate it in the plane around one UV."""
+        if (not math.isfinite(scale) or scale <= 0
+                or not math.isfinite(degrees) or normal.lengthSquared() < 1e-18):
+            return None
+        uv = self.uv if pivot_uv is None else pivot_uv
+        R = self.world(*uv)
+        angle = math.radians(degrees % 360)
+        n = normal.normalized()
+        e_u = _rotated(self.e_u, n, angle) * scale
+        e_v = _rotated(self.e_v, n, angle) * scale
+        if _gradients(e_u, e_v) is None:
+            return None
+        return TextureMap(R, uv, e_u, e_v)
+
+    def texture(self, source: dict) -> dict | None:
+        """Write just the per-face placement, preserving the image and recipe."""
+        uvw = self.uvw()
+        if uvw is None or not all(math.isfinite(v) for v in uvw):
+            return None
+        texture = {k: v for k, v in source.items() if k != "rot"}
+        texture["uvw"] = uvw
+        return texture
 
     def uvw(self) -> list | None:
         """``[gu.xyz, cu, gv.xyz, cv]`` — the face's world→UV affine map."""
@@ -671,17 +714,29 @@ class TexturePositionTool(Tool):
     def _push_undo(self) -> None:
         self._undo.append((self.map.copy(), list(self.pin_uv)))
 
-    def rotate(self, degrees: float) -> None:
-        """Turn the texture about the red pin (90 / 180 / 270)."""
-        if not self.active:
-            return
+    def _transform(self, *, scale=1.0, degrees=0.0) -> bool:
+        if not self.active or (scale == 1.0 and degrees % 360 == 0):
+            return False
+        adjusted = self.map.transformed(self._plane[1], scale=scale,
+                                        degrees=degrees, pivot_uv=self.pin_uv[PIN_MOVE])
+        if adjusted is None:
+            return False
         self._push_undo()
-        R = self.map.world(*self.pin_uv[PIN_MOVE])
-        n = self._plane[1]
-        a = math.radians(degrees)
-        self.map = TextureMap(R, self.pin_uv[PIN_MOVE],
-                              _rotated(self.map.e_u, n, a),
-                              _rotated(self.map.e_v, n, a))
+        self.map = adjusted
+        return True
+
+    def rotate(self, degrees: float) -> None:
+        """Turn the texture about the red pin."""
+        self._transform(degrees=degrees)
+
+    def _numeric_transform(self, viewport, kind: str) -> None:
+        value = ask_texture_adjustment(viewport, kind)
+        if value is None:
+            return
+        changed = (self._transform(scale=value) if kind == "scale"
+                   else self._transform(degrees=value))
+        if changed:
+            viewport.update()
 
     def flip(self, horizontal: bool) -> None:
         """Mirror the texture about the red pin: left/right or up/down."""
@@ -728,12 +783,7 @@ class TexturePositionTool(Tool):
         """The texture dict the face gets on Done."""
         if self.map is None or self._tex0 is None:
             return None
-        uvw = self.map.uvw()
-        if uvw is None:
-            return None
-        tex = {k: v for k, v in self._tex0.items() if k != "rot"}
-        tex["uvw"] = uvw
-        return tex
+        return self.map.texture(self._tex0)
 
     def commit(self, viewport) -> None:
         """Done: write the map to the face as one undoable step."""
@@ -800,7 +850,12 @@ class TexturePositionTool(Tool):
         flip = menu.addMenu(tr("Flip"))
         flip.addAction(tr("Left / Right"), lambda: (self.flip(True), viewport.update()))
         flip.addAction(tr("Up / Down"), lambda: (self.flip(False), viewport.update()))
+        menu.addAction(tr("Texture Scale…"),
+                       lambda: self._numeric_transform(viewport, "scale"))
         rot = menu.addMenu(tr("Rotate"))
+        rot.addAction(tr("Texture Rotation Angle…"),
+                      lambda: self._numeric_transform(viewport, "rotate"))
+        rot.addSeparator()
         for deg in (90, 180, 270):
             rot.addAction(f"{deg}°", lambda d=deg: (self.rotate(d), viewport.update()))
         undo = menu.addAction(tr("Undo"), lambda: (self.undo_step(), viewport.update()))

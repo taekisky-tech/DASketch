@@ -7268,8 +7268,13 @@ class MainWindow(QMainWindow):
             face = self._single_textured_face()
             if face is not None:
                 # The Texture submenu, on a face with an image.
-                texm = menu.addMenu(tr("Texture"))
+                texm = menu.addMenu(tr("Edit texture"))
                 texm.addAction(tr("Position"), self._on_texture_position)
+                texm.addAction(tr("Texture Scale…"),
+                               lambda: self._on_texture_adjust("scale"))
+                texm.addAction(tr("Texture Rotation Angle…"),
+                               lambda: self._on_texture_adjust("rotate"))
+                texm.addSeparator()
                 texm.addAction(tr("Reset Position"), self._on_texture_reset)
             # Area ▸ Selection: the selected faces' total area, the classic
             # way to read a floor or a facade made of several faces.
@@ -7512,17 +7517,47 @@ class MainWindow(QMainWindow):
             return
         face, side = hit
         tool = self._tools["texture_position"]
-        at = None
-        px = getattr(self.viewport, "_context_pixel", None)
-        if px is not None:
-            from core.snap import face_plane_world
-            origin, direction = self.viewport._pixel_to_ray(px[0], px[1])
-            if origin is not None:
-                p0, n = face_plane_world(face, None)
-                at = self.viewport._ray_plane(origin, direction, p0, n)
+        at = self._texture_context_point(face)
         self._activate_tool("texture_position")
         if not tool.begin(self.viewport, face, at, side=side):
             self._activate_tool("select")
+
+    def _texture_context_point(self, face):
+        px = getattr(self.viewport, "_context_pixel", None)
+        if px is None:
+            return None
+        from core.snap import face_plane_world
+        origin, direction = self.viewport._pixel_to_ray(px[0], px[1])
+        if origin is None:
+            return None
+        p0, n = face_plane_world(face, None)
+        return self.viewport._ray_plane(origin, direction, p0, n)
+
+    def _on_texture_adjust(self, kind: str) -> None:
+        """Edit only the clicked side, without entering the pin tool."""
+        from tools.texture_position import TextureMap, ask_texture_adjustment
+
+        hit = self._single_textured_face()
+        if hit is None:
+            return
+        face, side = hit
+        vp = self.viewport
+        scene, version = vp.scene, vp.scene.version
+        source = TexturePositionTool.side_texture(face, side)
+        mapping = TextureMap.from_face(face, source, self._texture_context_point(face))
+        if mapping is None:
+            return
+        value = ask_texture_adjustment(self, kind)
+        if value is None or vp.scene is not scene or scene.version != version:
+            return
+        scale, degrees = (value, 0.0) if kind == "scale" else (1.0, value)
+        if scale == 1.0 and degrees % 360 == 0:
+            return
+        adjusted = mapping.transformed(face.normal(), scale=scale, degrees=degrees)
+        result = adjusted.texture(source) if adjusted is not None else None
+        if result is not None:
+            vp.history.execute(TexturePositionTool.side_command(face, side, result))
+            vp.notify_scene_changed()
 
     def _on_texture_reset(self) -> None:
         """Texture ▸ Reset Position: back to the default planar projection
