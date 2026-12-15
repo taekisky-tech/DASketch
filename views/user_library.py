@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""«My Library» in the Components tray: your own folders of components,
+"""«My Library» dock: your own folders of components,
 as a tree (#1088, #354). The rules live in :mod:`core.user_library`.
 
 A double click inserts a component, which then follows the cursor as
@@ -32,8 +32,6 @@ from views.side_tree import SideTree
 
 #: Picture side of a component row, as in the «In model» list.
 ICON = 40
-#: Rows of the tree shown before it scrolls.
-ROWS = 7
 
 #: Item data: the entry's path, and whether it is a folder.
 PATH_ROLE = Qt.UserRole
@@ -174,7 +172,7 @@ class LibraryTree(SideTree):
 
 
 class UserLibraryWidget(QWidget):
-    """The «My Library» section of the Components tray."""
+    """The contents of the independent «My Library» dock."""
 
     def __init__(self, window) -> None:
         super().__init__()
@@ -195,7 +193,9 @@ class UserLibraryWidget(QWidget):
         lay.setSpacing(4)
 
         head = QHBoxLayout()
-        head.addWidget(QLabel(f"<b>{tr('My Library')}</b>"), 1)
+        head.setSpacing(4)
+        # QDockWidget already supplies the title and drag handle.
+        head.addStretch(1)
         self._add_btn = self._tool_button("folder_add", tr(
             "Add a folder of your own (on this computer or the network) "
             "to the library"), lambda: self.add_folder())
@@ -232,10 +232,16 @@ class UserLibraryWidget(QWidget):
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._menu)
         self.tree.setMinimumHeight(ICON * 3)
-        self.tree.setMaximumHeight((ICON + 6) * ROWS)
         self.tree.verticalScrollBar().valueChanged.connect(
             self._schedule_thumbs)
-        lay.addWidget(self.tree)
+        self.tree.verticalScrollBar().rangeChanged.connect(self._schedule_thumbs)
+        lay.addWidget(self.tree, 1)
+
+        self._hint = QLabel("")
+        self._hint.setWordWrap(True)
+        self._hint.setEnabled(False)
+        self._hint.hide()
+        lay.addWidget(self._hint)
 
         self._preview = QLabel()
         self._preview.setObjectName("user_library_preview")
@@ -248,21 +254,16 @@ class UserLibraryWidget(QWidget):
             " border: 1px solid #9caeb9; border-radius: 5px; }")
         self._preview.setAccessibleName(tr("Component preview"))
         self._preview.hide()
-        lay.addWidget(self._preview)
         self._preview_name = QLabel()
         self._preview_name.setWordWrap(True)
         self._preview_name.setTextFormat(Qt.PlainText)
         self._preview_name.hide()
         lay.addWidget(self._preview_name)
+        lay.addWidget(self._preview)
         self._preview_active = None
         self._preview_wanted = None
         self._preview_displayed = None
         self.tree.currentItemChanged.connect(self._request_preview)
-
-        self._hint = QLabel("")
-        self._hint.setWordWrap(True)
-        self._hint.setEnabled(False)
-        lay.addWidget(self._hint)
 
         self._thumb_timer = QTimer(self)
         self._thumb_timer.setInterval(15)

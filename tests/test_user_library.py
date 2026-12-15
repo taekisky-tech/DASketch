@@ -743,3 +743,57 @@ def test_large_skp_is_only_parsed_when_selected(library, monkeypatch):
         QTest.qWait(15)
     assert started.is_set() and not widget._preview.pixmap().isNull()
     widget.close()
+
+def test_independent_library_layout_uses_height_and_pins_preview(library, monkeypatch):
+    from PySide6.QtTest import QTest
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QMainWindow
+    from views import user_library as view
+    from views.user_library import UserLibraryDock
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(lib, "thumbnail_cache", lambda: library / ".thumbs")
+    lib.new_folder(library, "Furniture")
+    source = _igz(library / "Sample.igz")
+
+    def preview(path, signals, automatic):
+        image = QImage(40, 30, QImage.Format_RGB32)
+        image.fill(0xffc48e55)
+        signals.previewed.emit(path, image, automatic)
+
+    monkeypatch.setattr(view, "_render_preview", preview)
+    win = QMainWindow()
+    dock = UserLibraryDock(win)
+    win.addDockWidget(Qt.RightDockWidgetArea, dock)
+    win.resize(400, 850)
+    win.show()
+    panel = dock.panel
+    try:
+        _wait_library(panel)
+        assert panel.layout().itemAt(0).layout().count() == 4  # spacer, 3 actions
+        assert panel._search.geometry().top() < 60
+        assert panel.tree.geometry().top() - panel._search.geometry().bottom() < 10
+        assert panel.tree.height() > 650
+        assert panel.tree.geometry().bottom() >= panel.height() - 3
+
+        panel.tree.setCurrentItem(_row(panel, "Sample"))
+        for _ in range(200):
+            if panel._preview_displayed == source:
+                break
+            QTest.qWait(10)
+        assert not panel._preview.pixmap().isNull()
+        assert panel.tree.geometry().bottom() < panel._preview_name.geometry().top()
+        assert panel._preview_name.geometry().bottom() < panel._preview.geometry().top()
+        assert panel._preview.geometry().bottom() >= panel.height() - 3
+
+        before = panel.tree.height()
+        win.resize(400, 680)
+        app.processEvents()
+        assert panel.tree.height() < before
+        assert panel._preview.geometry().bottom() >= panel.height() - 3
+        panel.tree.setCurrentItem(panel.tree.topLevelItem(0))
+        app.processEvents()
+        assert panel._preview.isHidden()
+        assert panel.tree.geometry().bottom() >= panel.height() - 3
+    finally:
+        win.close()
