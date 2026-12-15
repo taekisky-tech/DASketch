@@ -4,6 +4,13 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.2.2]
+
+- 내 라이브러리를 컴포넌트와 분리해 창 → 패널에서 따로 열 수 있습니다.
+- 폴더 탐색과 미리보기 처리를 화면과 분리해 대형 라이브러리를 읽을 때 다른 도구가 응답하도록 개선했습니다.
+- 폴더 목록은 패널 높이만큼 넓어지고, 선택한 SKP·IGZ의 큰 미리보기는 아래에 표시됩니다.
+- 속성 패널 각 구역을 위아래로 조절하고, 바꾼 높이를 다음 실행에도 유지합니다.
+
 ## [1.2.1]
 
 - 내 라이브러리 파일 목록의 이름 옆에 컴포넌트 모양을 표시합니다. 한 번 클릭하면 더 큰 미리보기를 표시합니다.
