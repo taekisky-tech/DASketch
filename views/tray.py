@@ -125,11 +125,85 @@ def _ral_name(entry: dict) -> str:
     return entry["name"]
 
 
+class _SectionHeightGrip(QWidget):
+    """The bottom edge adjusts just its own section, not the dock or order."""
+
+    def __init__(self, section, title):
+        super().__init__(section)
+        self._section = section
+        self._drag = None
+        self.setFixedHeight(10)
+        self.setCursor(Qt.SizeVerCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName(tr("Resize {panel}", panel=title))
+        self.setToolTip(tr("Drag up or down to change the height. "
+                           "Double-click to restore the default height."))
+
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        color = self.palette().highlight().color() if (
+            self.underMouse() or self.hasFocus()) else self.palette().mid().color()
+        p.setPen(QPen(color, 1))
+        x, y = self.width() // 2, self.height() // 2
+        p.drawLine(x - 13, y - 1, x + 13, y - 1)
+        p.drawLine(x - 13, y + 1, x + 13, y + 1)
+        p.end()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag = (event.globalPosition().y(), self._section.body_height())
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag is not None and event.buttons() & Qt.LeftButton:
+            start, height = self._drag
+            amount = round(event.globalPosition().y() - start)
+            if amount != 0 or self._section._height_scroll is not None:
+                self._section.set_body_height(height + amount)
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self._drag is not None:
+            self._drag = None
+            self._section.save_height()
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag = None
+            self._section.reset_height()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key_Up, Qt.Key_Down):
+            step = -20 if key == Qt.Key_Up else 20
+            self._section.set_body_height(self._section.body_height() + step)
+            self._section.save_height()
+            event.accept()
+        elif key == Qt.Key_Home:
+            self._section.reset_height()
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+
 class _Section(QWidget):
     """A collapsible section: a header button that toggles its content."""
 
-    def __init__(self, title: str, content: QWidget) -> None:
+    def __init__(self, title: str, content: QWidget, *, resizable=False) -> None:
         super().__init__()
+        self._height_scroll = None
+        self._height_grip = None
+        self._height_key = f"tray/properties_height/{type(content).__name__}"
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -150,21 +224,70 @@ class _Section(QWidget):
         self._content = content
         lay.addWidget(self._btn)
         lay.addWidget(content)
+        if resizable:
+            self._height_grip = _SectionHeightGrip(self, title)
+            lay.addWidget(self._height_grip)
+            saved = QSettings().value(self._height_key)
+            if saved is not None:
+                try:
+                    height = int(saved)
+                except (TypeError, ValueError):
+                    height = 0
+                if height > 0:
+                    self.set_body_height(height)
         # Open or folded, as the user left it last time (a user in Brazil,
         # 25-09: «sempre que eu abro o software ele vem aberta… deve vir como
         # eu deixei»). Keyed by the panel's class, not its title: the title
         # changes with the language.
         self._key = f"tray/collapsed/{type(content).__name__}"
-        from PySide6.QtCore import QSettings
         if str(QSettings().value(self._key, "0")) == "1":
             self._btn.setChecked(False)
 
+    def body_height(self):
+        body = self._height_scroll or self._content
+        return body.height() if body.isVisible() else body.sizeHint().height()
+
+    def set_body_height(self, height):
+        if self._height_grip is None:
+            return
+        if self._height_scroll is None:
+            scroll = QScrollArea(self)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            self.layout().replaceWidget(self._content, scroll)
+            scroll.setWidget(self._content)
+            self._height_scroll = scroll
+            scroll.setVisible(self._btn.isChecked())
+            self._content.setVisible(self._btn.isChecked())
+        self._height_scroll.setFixedHeight(max(48, min(1600, int(height))))
+
+    def save_height(self):
+        if self._height_scroll is not None:
+            QSettings().setValue(self._height_key,
+                                 self._height_scroll.minimumHeight())
+
+    def reset_height(self):
+        scroll = self._height_scroll
+        if scroll is not None:
+            scroll.takeWidget()
+            self.layout().replaceWidget(scroll, self._content)
+            scroll.hide()
+            scroll.deleteLater()
+            self._height_scroll = None
+            self._content.setVisible(self._btn.isChecked())
+        QSettings().remove(self._height_key)
+
     def _on_toggle(self, on: bool) -> None:
+        if self._height_scroll is not None:
+            self._height_scroll.setVisible(on)
+        if self._height_grip is not None:
+            self._height_grip.setVisible(on)
         self._content.setVisible(on)
         set_arrow(self._btn, Qt.DownArrow if on else Qt.RightArrow)
         key = getattr(self, "_key", None)
         if key is not None:
-            from PySide6.QtCore import QSettings
             QSettings().setValue(key, "0" if on else "1")
 
 
@@ -205,7 +328,7 @@ def _merge_section_order(saved, default) -> list:
 class _SectionStack(QWidget):
     """Vertical section stack whose headers can be dragged to reorder."""
 
-    def __init__(self, sections) -> None:
+    def __init__(self, sections, *, resize_sections=False) -> None:
         super().__init__()
         from PySide6.QtWidgets import QApplication
         self._app = QApplication.instance()
@@ -228,7 +351,7 @@ class _SectionStack(QWidget):
             self._sections.sort(key=lambda pair: rank.get(
                 type(pair[1]).__name__, len(rank)))
         for title, content in self._sections:
-            section = _Section(title, content)
+            section = _Section(title, content, resizable=resize_sections)
             self._layout.addWidget(section, 0, Qt.AlignTop)
             section._btn.installEventFilter(self)
         self.setAcceptDrops(True)
@@ -7479,9 +7602,9 @@ def _let_narrow(widget: QWidget) -> None:
         combo.setMinimumContentsLength(_COMBO_MIN_CHARS)
 
 
-def _scrolled(sections) -> QScrollArea:
+def _scrolled(sections, *, resize_sections=False) -> QScrollArea:
     """A scroll area wrapping a vertical stack of collapsible sections."""
-    inner = _SectionStack(sections)
+    inner = _SectionStack(sections, resize_sections=resize_sections)
     scroll = QScrollArea()
     anchor = _ScrollAnchor(scroll)
     for i in range(inner._layout.count()):
@@ -9520,7 +9643,7 @@ class Tray(QDockWidget):
             # Materials it went unseen (Marco, 28-11).
             (tr("Component options"), self.component_options),
             (tr("Parts"), self.parts),
-        ]))
+        ], resize_sections=True))
 
     #: From this many selected entities on, Entity info refreshes once a
     #: burst of changes is over: its totals walk every face (~0.16 s for

@@ -4747,5 +4747,7 @@
   "No components yet. Right-click a component in the model ▸ Save to My Library…, or put .igz or .skp files in the folder.": "컴포넌트가 없습니다. 모델에서 우클릭 ▸ 내 라이브러리에 저장을 누르거나 폴더에 .igz 또는 .skp 파일을 넣으세요.",
   "Component preview": "컴포넌트 미리보기",
   "Loading component preview…": "컴포넌트 미리보기 불러오는 중…",
-  "No preview available for this file.": "이 파일의 미리보기를 표시할 수 없습니다."
+  "No preview available for this file.": "이 파일의 미리보기를 표시할 수 없습니다.",
+  "Resize {panel}": "{panel} 높이 조절",
+  "Drag up or down to change the height. Double-click to restore the default height.": "위아래로 끌어 높이를 조절하세요. 두 번 클릭하면 기본 높이로 돌아갑니다."
 }
