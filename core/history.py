@@ -2137,11 +2137,27 @@ class PurgeUnusedCommand(Command):
                             for n in unused_materials(scene)]
                            if self._do_materials else [])
 
+    def candidates(self, scene) -> tuple[list[str], list[str]]:
+        """Names in the captured plan, without mutating the document."""
+        if self._layers is None:
+            self._survey(scene)
+        return ([ly.name for _, ly in self._layers or []],
+                [name for name, _ in self._materials or []])
+
     def counts(self, scene) -> tuple[int, int]:
         """What a run would remove — for the confirmation the panel shows."""
         if self._layers is None:
             self._survey(scene)
         return len(self._layers or []), len(self._materials or [])
+
+    def selected_categories(self, scene, *, layers, materials):
+        """A command from the exact preview, restricted to checked types."""
+        if self._layers is None:
+            self._survey(scene)
+        command = PurgeUnusedCommand(layers, materials)
+        command._layers = list(self._layers or []) if layers else []
+        command._materials = list(self._materials or []) if materials else []
+        return command
 
     def do(self, scene) -> None:
         if self._layers is None:

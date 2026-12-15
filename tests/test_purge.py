@@ -249,3 +249,82 @@ def test_the_purge_button_sweeps_and_ctrl_z_brings_them_back(monkeypatch):
     finally:
         win._saved_version = win.viewport.scene.version
         win.close()
+
+def test_purge_protects_current_target_and_survey_layer():
+    from types import SimpleNamespace
+    scene = Scene()
+    scene.layers.extend([Layer("Active"), Layer("Survey"), Layer("Empty")])
+    scene.active_layer = "Active"
+    scene.photo_mesh = SimpleNamespace(layer="Survey")
+    assert [ly.name for ly in unused_layers(scene)] == ["Empty"]
+
+
+def _purge_sample(window):
+    scene = window.viewport.scene
+    face = _quad(scene.mesh)
+    assign_layer(face, "Used layer")
+    face.attrs["mat"] = "Used material"
+    scene.layers.extend([Layer("Used layer"), Layer("Unused layer")])
+    for name in ("Used material", "Unused material"):
+        scene.materials[name] = Material(name, color=(0.2, 0.3, 0.4))
+    return scene, face
+
+
+def test_purge_toolbar_has_icon_and_uses_confirmed_category(monkeypatch):
+    from PySide6.QtWidgets import QDialog, QListWidget
+    from views.purge_dialog import PurgeDialog
+    window = _window()
+    scene, face = _purge_sample(window)
+    action = window._act_purge
+    assert action.objectName() == "purge_model"
+    assert action in window.toolbars["main"].actions()
+    assert not action.icon().pixmap(24, 24).isNull()
+    assert any(action in item.menu().actions()
+               for item in window.menuBar().actions() if item.menu())
+    visited = []
+
+    def accept_from_preview(dialog):
+        visited.extend(listing.item(0).text()
+                       for listing in dialog.findChildren(QListWidget))
+        assert "Unused material" in scene.materials
+        dialog.layer_box.setChecked(False)
+        dialog.material_box.setChecked(False)
+        assert not dialog.clean_button.isEnabled()
+        dialog.material_box.setChecked(True)
+        assert dialog.clean_button.isEnabled()
+        return QDialog.Accepted
+
+    monkeypatch.setattr(PurgeDialog, "exec", accept_from_preview)
+    action.trigger()
+    assert visited == ["Unused layer", "Unused material"]
+    assert [ly.name for ly in scene.layers] == [DEFAULT_LAYER, "Used layer", "Unused layer"]
+    assert set(scene.materials) == {"Used material"}
+    assert face.attrs["mat"] == "Used material"
+    assert face in scene.mesh.faces
+    window._on_undo()
+    assert set(scene.materials) == {"Used material", "Unused material"}
+    window._on_redo()
+    assert set(scene.materials) == {"Used material"}
+    window.deleteLater()
+
+
+def test_purge_cancel_is_read_only_then_both_undo_in_one_step(monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from views.purge_dialog import PurgeDialog
+    window = _window()
+    scene, face = _purge_sample(window)
+    version = scene.version
+    monkeypatch.setattr(PurgeDialog, "exec", lambda self: QDialog.Rejected)
+    window._act_purge.trigger()
+    assert "Unused material" in scene.materials
+    assert len(scene.layers) == 3
+    assert scene.version == version
+    monkeypatch.setattr(PurgeDialog, "exec", lambda self: QDialog.Accepted)
+    window._act_purge.trigger()
+    assert set(scene.materials) == {"Used material"}
+    assert len(scene.layers) == 2
+    assert face in scene.mesh.faces
+    window._on_undo()
+    assert "Unused material" in scene.materials
+    assert len(scene.layers) == 3
+    window.deleteLater()

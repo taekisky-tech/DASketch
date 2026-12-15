@@ -1586,6 +1586,14 @@ class MainWindow(QMainWindow):
         self._act_bridge.triggered.connect(self._on_bridge)
         self.toolbars["modify"].addAction(self._act_bridge)
         self._icon_actions.append((self._act_bridge, "bridge"))
+
+        self._act_purge = QAction(tool_icon("purge"), tr("PURGE — Clean model…"), self)
+        self._act_purge.setObjectName("purge_model")
+        self._act_purge.setStatusTip(tr("Review and remove unused layers and materials."))
+        set_tooltip(self._act_purge, tr("PURGE — Clean model…"))
+        self._act_purge.triggered.connect(self._on_purge_model)
+        self.toolbars["main"].addAction(self._act_purge)
+        self._icon_actions.append((self._act_purge, "purge"))
         # Make Faces: the faces the selected edges close, in place (lines
         # imported from a drawing file come in without them). A one-shot
         # command beside Bridge, the other one that builds faces.
@@ -2135,6 +2143,7 @@ class MainWindow(QMainWindow):
             "Remove every guide line and guide point from the model."))
         delete_guides_action.triggered.connect(self._on_delete_guides)
         edit_menu.addAction(delete_guides_action)
+        edit_menu.addAction(self._act_purge)
 
         edit_menu.addSeparator()
 
@@ -6847,6 +6856,10 @@ class MainWindow(QMainWindow):
         panel = getattr(self, "shadows_panel", None)
         if panel is not None:
             panel.refresh()
+
+    def _on_purge_model(self) -> None:
+        from views.purge_dialog import purge_model
+        purge_model(self)
 
     @_repeatable("Delete Guides")
     def _on_delete_guides(self) -> None:

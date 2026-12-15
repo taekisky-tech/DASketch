@@ -199,6 +199,10 @@ def layers_held_by_scenes(scene) -> set[str]:
 def unused_layers(scene) -> list:
     """The :class:`core.layers.Layer` objects a purge would remove."""
     keep = used_layers(scene) | layers_held_by_scenes(scene)
+    keep.add(getattr(scene, "active_layer", None) or DEFAULT_LAYER)
+    survey = getattr(scene, "photo_mesh", None)
+    if survey is not None:
+        keep.add(layer_of(survey))
     return [ly for ly in getattr(scene, "layers", None) or ()
             if ly.name != DEFAULT_LAYER and ly.name not in keep]
 

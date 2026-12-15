@@ -3133,7 +3133,21 @@ def _edge_endpoint(p, ink, mode):
         p.drawPolygon(QPolygonF([QPointF(16, 15), QPointF(7, 32), QPointF(25, 32)]))
 
 
+def _purge(p, ink):
+    """A small broom and two dust flecks, with no destructive red accent."""
+    p.setBrush(Qt.NoBrush)
+    p.setPen(_Pen(ink, 3.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawLine(QPointF(26, 21), QPointF(39, 7))
+    p.drawPolygon(QPolygonF([QPointF(20, 17), QPointF(31, 27),
+                             QPointF(20, 39), QPointF(9, 31)]))
+    p.drawLine(QPointF(15, 25), QPointF(26, 33))
+    p.drawLine(QPointF(14, 34), QPointF(17, 30))
+    p.drawLine(QPointF(7, 39), QPointF(9, 40))
+    p.drawPoint(QPointF(29, 40))
+
+
 _DRAW = {
+    "purge": _purge,
     **{"face_" + mode: (lambda p, ink, mode=mode: _face_mode(p, ink, mode))
        for mode in ("wireframe", "hidden_line", "shaded", "textures", "monochrome", "xray")},
     **{key: (lambda p, ink, mode=mode: _edge_cap(p, ink, mode))
