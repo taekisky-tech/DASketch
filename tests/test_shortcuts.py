@@ -145,7 +145,7 @@ TARJETA_HABITUAL = {
 # Divergencias a propósito, para que nadie las "arregle" sin decidirlo:
 #   U       = Empujar/Tirar   (segundo atajo del MISMO comando: la tecla que
 #                              IngeTrazo usó hasta el 2026-09-10)
-#   Mayús+P = Perspectiva/paralela (la tarjeta no le da tecla ninguna)
+#   Ctrl+Alt+P = Perspectiva/paralela; Mayús+P = PURGE en DASketch.
 #   K       = Rectángulo rotado    (allá: aristas traseras; el rotado no
 #                                   tiene tecla allá)
 #   F2      = Zoom a extensión     (segundo atajo, además de Shift+Z)
@@ -179,10 +179,17 @@ def test_la_p_es_empujar_tirar_y_la_u_sigue_valiendo(ventana):
     assert atajos["P"] == ["Push / Pull"] and atajos["U"] == ["Push / Pull"]
 
 
-def test_la_perspectiva_se_mudo_a_mayus_p(ventana):
+def test_perspective_toggle_and_purge_have_separate_shortcuts(ventana, monkeypatch):
+    from views import purge_dialog
+
+    opened = []
+    monkeypatch.setattr(purge_dialog, "purge_model", lambda win: opened.append(win))
     _calentar(ventana)
-    assert _pulsar(ventana, Qt.Key_P, Qt.ShiftModifier) == [
+    assert _pulsar(ventana, Qt.Key_P, Qt.ControlModifier | Qt.AltModifier) == [
         "Toggle Perspective / Parallel"]
+    assert opened == []
+    assert _pulsar(ventana, Qt.Key_P, Qt.ShiftModifier) == [ventana._act_purge.text()]
+    assert opened == [ventana]
 
 
 # TODO(MAC-06): Baseline macOS shows native symbols for the customized tooltip shortcut.
