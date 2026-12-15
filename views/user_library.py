@@ -21,7 +21,7 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QMenu, QMessageBox, QToolButton, QTreeWidget,
+                               QMenu, QMessageBox, QStyle, QToolButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from core import user_library as lib
@@ -101,6 +101,12 @@ class UserLibraryWidget(QWidget):
             "Add a folder of your own (on this computer or the network) "
             "to the library"), lambda: self.add_folder())
         head.addWidget(self._add_btn)
+        self._add_skp_btn = QToolButton()
+        self._add_skp_btn.setText(tr("Add SKP…"))
+        self._add_skp_btn.setToolTip(tr(
+            "Copy a SketchUp file into the selected library folder"))
+        self._add_skp_btn.clicked.connect(lambda: self.add_skp())
+        head.addWidget(self._add_skp_btn)
         self._refresh_btn = self._tool_button(
             "refresh", tr("Read the library folders again"), self.refresh)
         head.addWidget(self._refresh_btn)
@@ -118,7 +124,7 @@ class UserLibraryWidget(QWidget):
         self.tree.setIconSize(QSize(ICON, ICON))
         self.tree.setSelectionMode(QTreeWidget.SingleSelection)
         self.tree.setToolTip(tr(
-            "Your own components, one .igz file each, sorted in folders — "
+            "Your own IGZ and SKP components, sorted in folders — "
             "double-click one to place it, or drag it into the view"))
         self.tree.itemDoubleClicked.connect(self._on_double_click)
         self.tree.itemExpanded.connect(self._on_expanded)
@@ -215,7 +221,7 @@ class UserLibraryWidget(QWidget):
         elif not total:
             self._hint.setText(tr(
                 "No components yet. Right-click a component in the model "
-                "▸ Save to My Library…, or put .igz files in the folder."))
+                "▸ Save to My Library…, or put .igz or .skp files in the folder."))
         else:
             self._hint.setText("")
         self._hint.setVisible(bool(self._hint.text()))
@@ -236,7 +242,12 @@ class UserLibraryWidget(QWidget):
             item.setToolTip(0, tip)
             item.setFlags(item.flags() | Qt.ItemIsDropEnabled)
         else:
-            item.setIcon(0, self._blank_icon())
+            if node.path.suffix.lower() == lib.SKP_SUFFIX:
+                item.setIcon(0, self.style().standardIcon(QStyle.SP_FileIcon))
+                # Listing a folder must not parse potentially huge SKP files.
+                item.setData(0, Qt.UserRole + 3, True)
+            else:
+                item.setIcon(0, self._blank_icon())
             item.setToolTip(0, str(node.path))
             item.setFlags(item.flags() & ~Qt.ItemIsDropEnabled)
         if parent is None:
@@ -326,6 +337,36 @@ class UserLibraryWidget(QWidget):
         if not item.data(0, DIR_ROLE):
             self.insert(Path(self._key(item)))
 
+    def add_skp(self, folder=None):
+        """Register a copy; attaching it to the model is a separate action."""
+        from views.filedialogs import file_dialogs
+        if folder is None:
+            folder = self._folder_of(self.tree.currentItem()) or lib.folders()[0]
+        folder = Path(folder)
+        source, _ = file_dialogs.getOpenFileName(
+            self, tr("Add SKP to My Library"), str(folder), tr("SKP (*.skp)"))
+        if not source:
+            return None
+        try:
+            saved = lib.register_skp(source, folder)
+        except ValueError:
+            QMessageBox.warning(self, tr("Add SKP to My Library"),
+                                tr("Select a valid SketchUp (.skp) file."))
+            return None
+        except OSError as exc:
+            QMessageBox.warning(self, tr("Add SKP to My Library"),
+                                tr("Could not save {p}: {e}", p=folder, e=exc))
+            return None
+        self._expanded.update(str(p) for p in (folder, *folder.parents))
+        self._search.clear()
+        self.refresh()
+        for item in self.file_items():
+            if lib.same_path(self._key(item), saved):
+                self.tree.setCurrentItem(item)
+                self.tree.scrollToItem(item)
+                break
+        return saved
+
     def insert(self, path: Path) -> None:
         """Place the component of ``path``: it follows the cursor and a
         click drops it, as File ▸ Import does."""
@@ -378,6 +419,7 @@ class UserLibraryWidget(QWidget):
                         if definition is not None else None,
                         None if definition is not None else tr(
                             "Select one component in the model first")))
+            out.append((tr("Add SKP…"), lambda: self.add_skp(folder), None))
             out.append((tr("New Folder…"),
                         lambda: self.new_folder(folder), None))
             if not item.data(0, ROOT_ROLE):

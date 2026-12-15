@@ -12070,18 +12070,41 @@ class MainWindow(QMainWindow):
         origin there at once, in one undo step. Returns the component, or
         ``None`` when the file has no geometry; a file that cannot be read
         raises (``OSError``, ``ValueError``…), and nothing is changed."""
+        from core.scene import Scene
+        from formats import igz
+        temp = Scene()
+        igz.load_into(temp, Path(path))       # raises before anything moves
+        return self._place_library_scene(temp, Path(path), at)
+
+    def import_skp_component_path(self, path, at=None):
+        """Read an SKP into a temporary scene and offer one component."""
+        from core.scene import Scene
+        from formats import skp
+        path = Path(path)
+        dlg, cb = self._import_progress(
+            tr("Importing {name}…", name=path.name))
+        try:
+            payload, error = self._parse_skp_threaded(path, cb)
+            if error is not None:
+                raise error
+            if not payload or payload.get("empty"):
+                return None
+            temp = Scene()
+            skp.apply_payload(temp, payload, progress=cb)
+        finally:
+            dlg.close()
+        return self._place_library_scene(temp, path, at)
+
+    def _place_library_scene(self, temp, path, at):
         from PySide6.QtGui import QVector3D
         from core.insert import import_document_as_component
-        from core.scene import Scene as _Scene
-        from formats import igz as _igz
-        path = Path(path)
-        temp = _Scene()
-        _igz.load_into(temp, path)            # raises before anything moves
         self.viewport.end_group_edit()
         comp = import_document_as_component(self.viewport.scene, temp,
                                             path.stem)
         if comp is None:
             return None
+        if path.suffix.lower() == ".skp":
+            comp.component = True
         # Loaded from an external file: a model resize keeps its size.
         comp.source = path.name
         # The file's origin is the handle (the component axes): the
@@ -12107,7 +12130,10 @@ class MainWindow(QMainWindow):
                                 tr("That is the document you are editing."))
             return
         try:
-            comp = self.import_igz_path(path)
+            if path.suffix.lower() == ".skp":
+                comp = self.import_skp_component_path(path)
+            else:
+                comp = self.import_igz_path(path)
         except Exception as exc:  # noqa: BLE001 - any unreadable file
             QMessageBox.warning(self, title,
                                 tr("Could not read {p}: {e}", p=path, e=exc))

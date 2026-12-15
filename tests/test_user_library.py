@@ -418,3 +418,79 @@ def test_the_picture_is_drawn_once_and_kept(library):
     broken = library / "Roto.igz"
     broken.write_bytes(b"no es un zip")
     assert UserLibraryWidget.picture(broken) is None
+
+
+def test_skp_copy_keeps_original_and_numbers_duplicate(library, tmp_path):
+    src = Path(__file__).with_name("data") / "test_export.skp"
+    payload = src.read_bytes()
+    source = tmp_path / "의자.SKP"
+    source.write_bytes(payload)
+    first = lib.register_skp(source, library)
+    second = lib.register_skp(source, library)
+    assert first.name == "의자.skp"
+    assert second.name == "의자 (2).skp"
+    assert source.read_bytes() == first.read_bytes() == second.read_bytes()
+    assert lib.register_skp(first, library) == first
+    sibling = lib.new_folder(library, "가구")
+    renamed = lib.rename(second, "책상")
+    moved = lib.move_into(renamed, sibling)
+    assert moved.name == "책상.skp" and moved.read_bytes() == payload
+    assert {n.path for n in lib.scan(library).files()} == {first, moved}
+    bad = tmp_path / "bad.skp"
+    bad.write_bytes(b"not a model")
+    with pytest.raises(ValueError):
+        lib.register_skp(bad, library)
+    assert not (library / "bad.skp").exists()
+
+
+def test_skp_button_and_tree_place_as_one_component(library, tmp_path, monkeypatch):
+    from formats import igz, skp
+    if not any(ok for _, ok in skp.backends_status()):
+        pytest.skip("OpenSKP is not installed")
+    from views.filedialogs import file_dialogs
+    from views.main_window import MainWindow
+    from core.group import iter_placements
+    from core.scene import Scene
+
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow()
+    panel = win.tray.components.user_library
+    src = Path(__file__).with_name("data") / "test_export.skp"
+    before = src.read_bytes()
+    monkeypatch.setattr(file_dialogs, "getOpenFileName", lambda *_: (str(src), ""))
+    panel._add_skp_btn.click()
+    row, = panel.file_items()
+    copied = Path(panel._key(row))
+    assert copied == library / src.name
+    assert copied.read_bytes() == src.read_bytes() == before
+    # Registering the file is not an edit. The tree delegates to the same
+    # placement route as drag/drop; exercise its tool at a known location.
+    original = list(win.viewport.scene.groups)
+    started = []
+    monkeypatch.setattr(win, "_start_place",
+                        lambda comp, **kw: started.append((comp, kw)))
+    panel._on_double_click(row)
+    comp, arguments = started[0]
+    assert list(win.viewport.scene.groups) == original
+    assert comp.is_component() and comp.source == src.name
+    face_count = sum(len(g.mesh.faces) for g, _ in iter_placements(comp))
+    assert face_count > 0
+    from tools.place_group import PlaceGroupTool
+    own_origin = comp.xform.map(V(0, 0))
+    # Keep a top-level group's offset from the SKP file origin.
+    expected = own_origin + V(8, 3)
+    PlaceGroupTool(comp, **arguments).place_at(win.viewport, V(8, 3))
+    assert len(win.viewport.scene.groups) == len(original) + 1
+    placed = win.viewport.scene.groups[-1]
+    assert placed.is_component() and (placed.xform.map(V(0, 0)) - expected).length() < 1e-5
+    saved = tmp_path / "with_component.igz"
+    igz.save_scene(win.viewport.scene, saved)
+    again = Scene()
+    igz.load_into(again, saved)
+    after = again.groups[-1]
+    assert after.is_component() and (after.xform.map(V(0, 0)) - expected).length() < 1e-5
+    assert sum(len(g.mesh.faces) for g, _ in iter_placements(after)) == face_count
+    win.viewport.history.undo()
+    assert list(win.viewport.scene.groups) == original
+    win._saved_version = win.viewport.scene.version
+    win.close()

@@ -4,6 +4,12 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.2.0]
+
+- 컴포넌트 → 내 라이브러리에서 SketchUp(.skp) 파일을 직접 등록하고 배치할 수 있습니다.
+- 라이브러리 폴더에 있는 SKP와 IGZ를 함께 표시합니다. 더블클릭하거나 모델로 끌어 하나의 컴포넌트로 배치합니다.
+- SKP 추가는 원본을 이동하지 않습니다. 같은 이름의 파일이 있으면 번호를 붙여 별도로 저장합니다.
+
 ## [1.1.0]
 
 - 상단 제목 표시줄에 DASketch 버전을 표시합니다.

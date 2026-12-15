@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Marco Sumari Tellez and IngeTrazo contributors.
-"""Your own component library: folders of ``.igz`` files on your disk or
+"""Your own component library: folders of ``.igz`` and ``.skp`` files on your disk or
 your network, browsed as a tree in the Components tray (#1088, #354).
 
 The online library (:mod:`core.library`) is somebody else's catalogue;
 this one is yours. There is no database and no index: the FOLDERS are the
-categories. A subfolder is a branch, an ``.igz`` file is a component, and
+categories. A subfolder is a branch, an IGZ or SKP file is a component, and
 the tree is read from the disk each time — so a library can be kept on a
 shared drive for a whole office, sorted in the file manager, copied to a
 USB stick or put under version control, and the tray shows what is there.
@@ -37,6 +37,8 @@ from pathlib import Path
 
 #: The files the library lists.
 SUFFIX = ".igz"
+SKP_SUFFIX = ".skp"
+LIBRARY_SUFFIXES = (SUFFIX, SKP_SUFFIX)
 #: Where the list of folders is kept (QSettings).
 SETTINGS_KEY = "user_library/folders"
 #: Where the last save went, so the next one starts there.
@@ -171,7 +173,7 @@ def fold(text: str) -> str:
 
 
 def scan(root) -> Node:
-    """The tree under ``root``: folders first, then the ``.igz`` files,
+    """The tree under ``root``: folders first, then the IGZ and SKP files,
     each sorted by name. Hidden entries (a leading dot) are left out, and
     so are folders with no component anywhere below them only when they
     are not the root — an empty folder you just made still shows."""
@@ -202,7 +204,7 @@ def _fill(node: Node, depth: int, budget: list) -> None:
         try:
             if e.is_dir():
                 dirs.append(e)
-            elif e.is_file() and e.name.lower().endswith(SUFFIX):
+            elif e.is_file() and e.name.lower().endswith(LIBRARY_SUFFIXES):
                 files.append(e)
             else:
                 continue
@@ -267,7 +269,7 @@ def unique_path(folder, stem: str, suffix: str = SUFFIX) -> Path:
     stem = safe_name(stem)
     p = folder / f"{stem}{suffix}"
     n = 2
-    while p.exists():
+    while p.exists() or p.is_symlink():
         p = folder / f"{stem} ({n}){suffix}"
         n += 1
     return p
@@ -281,11 +283,11 @@ def new_folder(parent, name: str) -> Path:
 
 
 def rename(path, new_name: str) -> Path:
-    """Rename a component file (its ``.igz`` stays) or a folder. Raises
+    """Rename a component file (its extension stays) or a folder. Raises
     ``FileExistsError`` when the new name is taken, ``OSError`` otherwise."""
     path = Path(path)
     stem = safe_name(new_name)
-    target = path.with_name(stem + (SUFFIX if path.is_file() else ""))
+    target = path.with_name(stem + (path.suffix if path.is_file() else ""))
     if target == path:
         return path
     same_entry = (target.exists() and os.path.normcase(str(target))
@@ -305,12 +307,42 @@ def move_into(path, folder) -> Path:
         return path
     if path.is_dir() and is_inside(folder, [path]):
         raise ValueError(str(path))
-    suffix = SUFFIX if path.is_file() else ""
+    suffix = path.suffix if path.is_file() else ""
     stem = path.stem if path.is_file() else path.name
     target = unique_path(folder, stem, suffix=suffix)
     import shutil
     shutil.move(str(path), str(target))
     return target
+
+
+def register_skp(source, folder) -> Path:
+    """Copy a SketchUp file into the library without overwriting anything.
+
+    Only recognise the container here; the full reader runs when explicitly
+    placing it. An exclusive create also protects against concurrent adds.
+    """
+    from shutil import copyfileobj
+    from formats.skp import detect_format
+    source, folder = Path(source), Path(folder)
+    if source.suffix.lower() != SKP_SUFFIX or detect_format(source) != "skp":
+        raise ValueError("SKP")
+    folder.mkdir(parents=True, exist_ok=True)
+    if same_path(source.parent.resolve(), folder.resolve()):
+        return source
+    with source.open("rb") as src:
+        while True:
+            dest = unique_path(folder, source.stem, suffix=SKP_SUFFIX)
+            try:
+                dst = dest.open("xb")
+            except FileExistsError:
+                continue
+            try:
+                with dst:
+                    copyfileobj(src, dst, 1024 * 1024)
+            except BaseException:
+                dest.unlink(missing_ok=True)
+                raise
+            return dest
 
 
 def same_path(a, b) -> bool:
