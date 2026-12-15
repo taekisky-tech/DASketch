@@ -287,3 +287,45 @@ def test_the_composer_exit_button_goes_and_comes_back(settings_file, monkeypatch
         comp.close()
         main._saved_version = main.viewport.scene.version
         main.close()
+
+
+@pytest.mark.parametrize("from_library, custom", [(False, False), (True, True)])
+def test_paint_shortcut_reveals_properties_materials(win, from_library, custom):
+    tray = win.tray
+    scroll = tray.widget()
+    stack = scroll.widget()
+    sections = [stack.layout().itemAt(i).widget()
+                for i in range(stack.layout().count())]
+    materials = next(s for s in sections if s._content is tray.materials)
+    other = next(s for s in sections if s._content is tray.entity_info)
+    other_state = other._btn.isChecked()
+    materials.set_body_height(180)
+    materials._btn.setChecked(True)
+    materials._btn.setChecked(False)
+    if from_library:
+        win._show_tray(win.user_library_dock)
+        _settle()
+        assert win._tray_in_front(win.user_library_dock)
+    else:
+        tray.hide()
+        _settle()
+        assert not tray.isVisible()
+    action = win._tool_actions["paint"]
+    if custom:
+        action.setShortcut(QKeySequence("Ctrl+Shift+B"))
+    else:
+        assert action.shortcut().toString() == "B"
+
+    win.viewport.setFocus()
+    QTest.keyClick(win.viewport, Qt.Key_B,
+                   Qt.ControlModifier | Qt.ShiftModifier if custom else Qt.NoModifier)
+    _settle()
+    assert win.viewport.active_tool is win._tools["paint"]
+    assert win._tray_in_front(tray)
+    assert materials._btn.isChecked() and materials._content.isVisible()
+    assert materials.body_height() == 180
+    assert other._btn.isChecked() == other_state
+    assert str(QSettings().value(materials._key)) == "1"
+    header = materials._btn.mapTo(scroll.viewport(), materials._btn.rect().center())
+    assert scroll.viewport().rect().contains(header)
+    assert QApplication.focusWidget() is win.viewport

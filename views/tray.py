@@ -279,7 +279,15 @@ class _Section(QWidget):
             self._content.setVisible(self._btn.isChecked())
         QSettings().remove(self._height_key)
 
-    def _on_toggle(self, on: bool) -> None:
+    def reveal(self) -> None:
+        """Expand for the current tool without replacing the saved preference."""
+        from PySide6.QtCore import QSignalBlocker
+        if not self._btn.isChecked():
+            with QSignalBlocker(self._btn):
+                self._btn.setChecked(True)
+            self._on_toggle(True, remember=False)
+
+    def _on_toggle(self, on: bool, *, remember=True) -> None:
         if self._height_scroll is not None:
             self._height_scroll.setVisible(on)
         if self._height_grip is not None:
@@ -287,7 +295,7 @@ class _Section(QWidget):
         self._content.setVisible(on)
         set_arrow(self._btn, Qt.DownArrow if on else Qt.RightArrow)
         key = getattr(self, "_key", None)
-        if key is not None:
+        if remember and key is not None:
             QSettings().setValue(key, "0" if on else "1")
 
 
@@ -9690,6 +9698,28 @@ class Tray(QDockWidget):
             (tr("Component options"), self.component_options),
             (tr("Parts"), self.parts),
         ], resize_sections=True))
+
+    def reveal_materials(self) -> None:
+        """Bring the Materials header and its controls into the tray viewport."""
+        from PySide6.QtCore import QPoint, QTimer
+
+        scroll = self.widget()
+        stack = scroll.widget()
+        for i in range(stack.layout().count()):
+            section = stack.layout().itemAt(i).widget()
+            if section is not None and section._content is self.materials:
+                section.reveal()
+                break
+        else:
+            return
+
+        def scroll_to_materials():
+            vp = self.materials._window.viewport
+            if section.isVisible() and vp.active_tool is self.materials._window._tools["paint"]:
+                scroll.verticalScrollBar().setValue(section.mapTo(stack, QPoint()).y())
+
+        # Let Qt update the scroll range after a folded section becomes taller.
+        QTimer.singleShot(0, scroll, scroll_to_materials)
 
     #: From this many selected entities on, Entity info refreshes once a
     #: burst of changes is over: its totals walk every face (~0.16 s for

@@ -5616,6 +5616,12 @@ class MainWindow(QMainWindow):
             return
         tool = self._tools[key]
         self.viewport.set_active_tool(tool)
+        if key == "paint" and getattr(self, "tray", None) is not None:
+            self._show_tray(self.tray)
+            self.tray.reveal_materials()
+            # A tab switch can move focus to a side panel or floating dock;
+            # keep the keyboard and drawing clicks available to the bucket.
+            self.viewport.setFocus(Qt.ShortcutFocusReason)
         grid = self._doc.view_grid if self.__dict__.get("_doc") else None
         if grid is not None and key != "select":
             grid.cross.hide()
