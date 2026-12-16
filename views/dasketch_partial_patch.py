@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Image-space patch preparation and exact bounded compositing."""
 from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter, QRegion, QTransform
+from views.dasketch_brush_mask import RegionBlend, as_region, inward_bands
+from views.dasketch_patch_tone import boundary_tone_patch
 from math import ceil, floor
 
 def prepare_patch(base, region):
@@ -36,23 +38,29 @@ def prepare_patch(base, region):
         painter.end()
     return frame,QRect(x,y,w,h)
 
-def prepare_marked_patch(base, marks):
+def prepare_marked_patch(base, marks, *, blend=False):
     """Prepare a single image with pixel-coordinate instructions for disjoint marks."""
     if not 1 <= len(marks) <= 4:
         raise ValueError("색상 영역을 1~4개 지정하세요.")
     regions=[]
+    shapes=[]
     slots=[]
-    for label, rect, note in marks:
+    for label, shape, note in marks:
+        shape=as_region(shape)
+        rect=shape.boundingRect()
         if not isinstance(note,str) or not note.strip() or len(note.encode("utf-16-le"))//2 > 700:
             raise ValueError("색상마다 추가할 내용을 1~700자로 입력하세요.")
         if rect.width()<12 or rect.height()<12 or not base.rect().contains(rect):
             raise ValueError("이미지 안에서 각 영역의 폭과 높이를 12픽셀 이상으로 표시하세요.")
-        if any(rect.intersects(other) for other in regions):
+        if any(shape.intersects(other) for other in shapes):
             raise ValueError("서로 다른 색상 영역이 겹치지 않도록 다시 표시하세요.")
-        regions.append(QRect(rect));slots.append((label,note.strip()))
+        regions.append(QRect(rect));shapes.append(shape);slots.append((label,note.strip()))
     union=QRect(regions[0])
     for rect in regions[1:]:
         union=union.united(rect)
+    if blend:
+        margin=max(32,min(128,round(max(union.width(),union.height())*.12)))
+        union=union.adjusted(-margin,-margin,margin,margin).intersected(base.rect())
     frame, inner=prepare_patch(base,union)
     sx,sy=inner.width()/union.width(),inner.height()/union.height()
     mapped=[]
@@ -63,7 +71,8 @@ def prepare_marked_patch(base, marks):
         if min(width,height)<8:
             raise ValueError("표시 영역이 너무 작습니다. 영역을 크게 하거나 더 가까운 영역끼리 수정하세요.")
         mapped.append((label,(inner.x()+left,inner.y()+top,width,height),note))
-    return frame, union, inner, tuple(regions), tuple(mapped)
+    masks=tuple(RegionBlend(s,max(2,min(6,round(min(r.width(),r.height())*.08)))) for s,r in zip(shapes,regions)) if blend else tuple(regions)
+    return frame, union, inner, masks, tuple(mapped)
 
 
 def composite_patch(base, generated, region, stored_rect, side, masks=None):
@@ -82,7 +91,26 @@ def composite_patch(base, generated, region, stored_rect, side, masks=None):
         if masks is None:
             painter.drawImage(region.topLeft(),patch)
         else:
-            for rect in masks:
+            marked=QRegion()
+            for entry in masks:
+                marked=marked.united(entry.pixels if isinstance(entry,RegionBlend) else QRegion(entry))
+            for entry in masks:
+                if isinstance(entry,RegionBlend):
+                    rect=entry.pixels.boundingRect()
+                    if not region.contains(rect) or rect.isEmpty():
+                        raise ValueError("선택 영역을 벗어난 합성은 적용하지 않았습니다.")
+                    matched=boundary_tone_patch(base,patch,region,entry.pixels,marked)
+                    stamp,origin=matched if matched is not None else (patch,region.topLeft())
+                    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+                    for clip,opacity in inward_bands(entry.pixels,entry.feather):
+                        painter.setClipRegion(clip)
+                        painter.setOpacity(opacity)
+                        painter.drawImage(origin,stamp)
+                    painter.setClipping(False)
+                    painter.setOpacity(1.0)
+                    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+                    continue
+                rect=entry
                 if not region.contains(rect) or rect.isEmpty():
                     raise ValueError("선택 영역을 벗어난 합성은 적용하지 않았습니다.")
                 local=rect.translated(-region.x(),-region.y())
@@ -90,3 +118,20 @@ def composite_patch(base, generated, region, stored_rect, side, masks=None):
     finally:
         painter.end()
     return out
+
+def marked_guide(frame, inner, union, masks, labels):
+    """An aligned color mask kept separate from the clean source photograph."""
+    guide=QImage(frame.size(),QImage.Format.Format_RGB32)
+    guide.fill(Qt.GlobalColor.black)
+    sx,sy=inner.width()/union.width(),inner.height()/union.height()
+    scale=QTransform(sx,0,0,sy,inner.x()-union.x()*sx,inner.y()-union.y()*sy)
+    palette={"빨강":"#f25f62","파랑":"#518ef5","초록":"#43bf83","노랑":"#f6c448"}
+    painter=QPainter(guide)
+    try:
+        for entry,label in zip(masks,labels):
+            pixels=scale.map(entry.pixels).intersected(QRegion(inner))
+            painter.setClipRegion(pixels)
+            painter.fillRect(guide.rect(),QColor(palette[label]))
+    finally:
+        painter.end()
+    return guide

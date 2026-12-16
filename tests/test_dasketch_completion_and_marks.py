@@ -62,3 +62,49 @@ def test_rollover_brand_keeps_upstream_credit():
         assert "IngeTrazo" in tr("Based on IngeTrazo {version}",version="0.6")
     finally:
         set_language("en")
+
+
+def test_brush_retrace_and_ellipse_do_not_fill_unmarked_pixels():
+    from PySide6.QtCore import QPoint, QPointF
+    from views.dasketch_brush_mask import brush_segment, ellipse_region, painted_outline
+    bounds=QRect(0,0,400,250)
+    a,b=QPointF(45,90),QPointF(245,90)
+    stroke=brush_segment(a,b,36,bounds)
+    cross=brush_segment(QPointF(140,35),QPointF(140,165),36,bounds)
+    result=stroke.united(brush_segment(b,a,36,bounds)).united(cross)
+    preview=painted_outline(result)
+    for x in range(55,238):
+        assert result.contains(QPoint(x,90))
+        assert preview.contains(QPointF(x+.5,90.5))
+    oval=ellipse_region(QRect(250,50,120,58))
+    assert oval.contains(QPoint(310,79))
+    assert not oval.contains(QPoint(252,52))
+
+
+def test_marked_blend_preserves_outside_and_passes_reasoning_guide(tmp_path):
+    from PySide6.QtCore import QPoint
+    from views.dasketch_brush_mask import ellipse_region
+    from views.dasketch_partial_patch import marked_guide
+    base=QImage(300,200,QImage.Format.Format_RGB32)
+    base.fill(QColor(110,118,125))
+    mask=ellipse_region(QRect(65,35,153,105))
+    frame,area,inner,masks,mapped=prepare_marked_patch(base,(("빨강",mask,"Match local paving"),),blend=True)
+    guide=marked_guide(frame,inner,area,masks,["빨강"])
+    point=QPoint(142,88)
+    check_at=QPoint(round(inner.x()+(point.x()-area.x())*inner.width()/area.width()),round(inner.y()+(point.y()-area.y())*inner.height()/area.height()))
+    assert guide.pixelColor(check_at)==QColor("#f25f62")
+    options={"Partial":inner.getRect(),"MarkedRegions":mapped,"MarkGuide":tmp_path/"mask-guide.png","Effort":"high"}
+    assert "separate aligned color mask" in build_prompt(options)
+    if __import__("sys").platform=="win32":
+        from core.dasketch_render_runner import cli_args
+        source=tmp_path/"source.png"
+        assert frame.save(str(source),"PNG") and guide.save(str(options["MarkGuide"]),"PNG")
+        argv=cli_args(source,options)
+        assert "model_reasoning_effort=high" in argv and argv.count("--image")==2
+    frame.fill(QColor(135,143,147))
+    result=composite_patch(base,frame,area,inner,frame.width(),masks)
+    assert result.pixelColor(point)==QColor(135,143,147)
+    for y in range(base.height()):
+        for x in range(base.width()):
+            if not mask.contains(QPoint(x,y)):
+                assert result.pixelColor(x,y)==base.pixelColor(x,y)

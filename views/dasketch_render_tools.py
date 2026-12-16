@@ -10,17 +10,18 @@ import tempfile
 from threading import Event
 
 from PySide6.QtCore import QObject,QThread,QSettings,QStandardPaths,Qt,QTimer,Signal,Slot,QSize,QUrl,QRect
-from PySide6.QtGui import QAction,QImage,QImageReader,QPixmap,QDesktopServices
+from PySide6.QtGui import QAction,QImage,QImageReader,QPixmap,QDesktopServices,QRegion
 from PySide6.QtWidgets import (QApplication,QDialog,QFileDialog,QHBoxLayout,QLabel,QLineEdit,
-    QMessageBox,QPushButton,QToolBar,QVBoxLayout,QPlainTextEdit,QWidget)
+    QMessageBox,QPushButton,QToolBar,QVBoxLayout,QPlainTextEdit,QWidget,QComboBox,QSlider)
 
 from core import dasketch_render_runner as runner
 from views.dasketch_render_settings import (RenderSettingsDialog,confirm_text,local_levels,offered,
-    read_settings,store_settings)
+    read_settings,store_settings, MODELS, EFFORTS)
 from views.dasketch_image_adjust import ImageAdjustPanel,process,allowed_scale
 from views.dasketch_render_history import HistoryPanel,ZoomImageView,read_image
 
-from views.dasketch_partial_patch import prepare_patch,composite_patch,prepare_marked_patch
+from views.dasketch_partial_patch import prepare_patch,composite_patch,prepare_marked_patch,marked_guide
+from views.dasketch_brush_mask import as_region
 
 MARKS={"빨강":"#f25f62","파랑":"#518ef5","초록":"#43bf83","노랑":"#f6c448"}
 
@@ -87,7 +88,7 @@ class EditSaveWorker(QObject):
 class ResultWindow(QDialog):
     ended=Signal()
     def __init__(self, owner, original, source, working, target, settings, *, demo_image=None,
-                 history_roots=(), history_settings=None, on_start=None, on_partial=None, on_marked=None):
+                 history_roots=(), history_settings=None, on_start=None, on_partial=None, on_marked=None, on_settings=None):
         super().__init__(owner)
         self.setWindowTitle("DASketch 실사화 결과")
         self.resize(1250,740)
@@ -102,6 +103,7 @@ class ResultWindow(QDialog):
         self._can_start=False
         self._partial_callback=on_partial
         self._marked_callback=on_marked
+        self._settings_callback=on_settings
         self._mark_color="빨강"
         self._marks={}
         self._mark_notes={}
@@ -122,6 +124,11 @@ class ResultWindow(QDialog):
         self.begin_button.setEnabled(False)
         self.begin_button.clicked.connect(self._begin_clicked)
         row.addWidget(self.begin_button)
+        self.render_settings_button=QPushButton("실사화 설정")
+        self.render_settings_button.setVisible(on_settings is not None)
+        if on_settings is not None:
+            self.render_settings_button.clicked.connect(on_settings)
+        row.addWidget(self.render_settings_button)
         self.fit_button=QPushButton("화면 맞춤")
         row.addWidget(self.fit_button)
         self.zoom_info=QLabel("맞춤")
@@ -162,8 +169,42 @@ class ResultWindow(QDialog):
         panel=QVBoxLayout(self.mark_panel)
         panel.setContentsMargins(0,0,0,0)
         self.mark_title=QLabel("선택 영역에 추가할 내용")
+        self.mark_mode=QComboBox()
+        self.mark_mode.setAccessibleName("영역 선택 도구")
+        if self._marked_callback is not None:
+            self.mark_mode.addItem("붓으로 선택","brush")
+        self.mark_mode.addItem("사각형 선택","rect")
+        if self._marked_callback is not None:
+            self.mark_mode.addItem("원형 / 타원 선택","ellipse")
+        self.brush_controls=QWidget()
+        brush_layout=QVBoxLayout(self.brush_controls)
+        brush_layout.setContentsMargins(0,0,0,0)
+        brush_labels=QHBoxLayout()
+        self.brush_label=QLabel("붓 크기")
+        self.brush_readout=QLabel("48 px")
+        brush_labels.addWidget(self.brush_label)
+        brush_labels.addStretch(1)
+        brush_labels.addWidget(self.brush_readout)
+        brush_layout.addLayout(brush_labels)
+        self.brush_width=QSlider(Qt.Orientation.Horizontal)
+        self.brush_width.setObjectName("brushSizeSlider")
+        self.brush_width.setRange(12,256)
+        self.brush_width.setValue(48)
+        self.brush_width.setSingleStep(1)
+        self.brush_width.setPageStep(16)
+        self.brush_width.setTracking(True)
+        self.brush_width.setAccessibleName("붓 크기")
+        self.brush_label.setBuddy(self.brush_width)
+        self.brush_width.setToolTip("좌우로 움직이면 이미지에 실제 붓 크기가 표시됩니다.")
+        brush_layout.addWidget(self.brush_width)
+        self.mark_mode.currentIndexChanged.connect(self._mark_tool_changed)
+        self.brush_width.valueChanged.connect(self._brush_size_changed)
+        self.brush_width.sliderPressed.connect(lambda:self._brush_size_changed(self.brush_width.value()))
         self.mark_count=QLabel()
         self.mark_count.setWordWrap(True)
+        self.mark_profile=QLabel()
+        self.mark_profile.setWordWrap(True)
+        self.set_render_profile(settings)
         self.partial_prompt=MarkNote()
         self.partial_prompt.setObjectName("markedRegionPrompt")
         self.partial_prompt.setAccessibleName("색상별 수정 내용")
@@ -171,7 +212,7 @@ class ResultWindow(QDialog):
         self.partial_prompt.setMinimumHeight(95)
         self.partial_prompt.setMaximumHeight(155)
         self.partial_prompt.textChanged.connect(self._note_changed)
-        for widget in (self.mark_title,self.partial_prompt,self.mark_count):
+        for widget in (self.mark_mode,self.brush_controls,self.mark_title,self.partial_prompt,self.mark_count,self.mark_profile):
             panel.addWidget(widget)
         self.mark_panel.hide()
         left.addWidget(self.mark_panel)
@@ -205,6 +246,8 @@ class ResultWindow(QDialog):
         box.addLayout(controls)
         box.addLayout(contents,1)
         self.preview.region_changed.connect(self._region_marked)
+        self.preview.stroke_committed.connect(self._stroke_marked)
+        self._mark_tool_changed()
         self._update_partial()
         self.adjustments.save.clicked.connect(self._save_copy)
         self.adjustments.folder.clicked.connect(self._open_result_folder)
@@ -234,8 +277,13 @@ class ResultWindow(QDialog):
         else:
             self.close_button.setText("닫기")
 
+    def set_render_profile(self,settings):
+        profile=f"{MODELS.get(settings.get('Model',''),MODELS[''])} / {EFFORTS.get(settings.get('Effort',''),EFFORTS[''])}"
+        self.mark_profile.setText("부분 수정 추론: "+profile)
+
     def set_start_available(self,available):
         self._can_start=available
+        self.render_settings_button.setEnabled(bool(self._settings_callback and not self.running and self._save_thread is None))
         self.begin_button.setEnabled(bool(self._start_callback and available and not self.running and self._save_thread is None))
         self._update_partial()
         self.begin_button.setToolTip("현재 모델 화면을 Codex로 실사화" if available else "Codex CLI를 찾지 못했습니다.")
@@ -256,9 +304,26 @@ class ResultWindow(QDialog):
             self._mark_notes[self._mark_color]=self.partial_prompt.toPlainText()
         self._update_partial()
 
-    def _region_marked(self, rect):
+    def _mark_tool_changed(self,*_):
+        mode=self.mark_mode.currentData()
+        self.brush_controls.setVisible(mode=="brush")
+        self.preview.set_paint_tool(mode,self.brush_width.value())
+        if mode=="brush":
+            self._brush_size_changed(self.brush_width.value())
+
+    def _brush_size_changed(self,diameter):
+        self.brush_readout.setText(f"{diameter} px")
+        self.preview.set_brush_diameter(diameter,show=self.mark_mode.currentData()=="brush")
+
+    def _stroke_marked(self,pixels):
+        current=self._marks.get(self._mark_color)
+        self._marks[self._mark_color]=as_region(current).united(pixels) if current is not None else QRegion(pixels)
+        self._update_partial()
+
+    def _region_marked(self, shape):
+        rect=shape.boundingRect() if isinstance(shape,QRegion) else shape
         if rect.width()>=12 and rect.height()>=12:
-            self._marks[self._mark_color]=QRect(rect)
+            self._marks[self._mark_color]=QRegion(shape) if isinstance(shape,QRegion) else QRect(shape)
         self._update_partial()
 
     def _clear_current_mark(self):
@@ -287,7 +352,9 @@ class ResultWindow(QDialog):
         text=self.partial_prompt.toPlainText().strip()
         size=len(text.encode("utf-16-le"))//2
         waiting=[key for key in MARKS if key in self._marks and not 1<=len(self._mark_notes.get(key,"").strip().encode("utf-16-le"))//2<=700]
-        rects=list(self._marks.values())
+        rects=[as_region(shape) for shape in self._marks.values()]
+        self.mark_mode.setEnabled(bool(free and selecting))
+        self.brush_controls.setEnabled(bool(free and selecting))
         overlap=any(a.intersects(b) for i,a in enumerate(rects) for b in rects[i+1:])
         suffix=" · 영역이 겹칩니다" if overlap else (" · 내용 필요: "+", ".join(waiting) if waiting else "")
         self.mark_count.setText(f"표시 {len(rects)}개 · 현재 글자 {size}/700"+suffix)
@@ -300,7 +367,7 @@ class ResultWindow(QDialog):
         self.preview.set_selection(enabled)
         if enabled:
             self._show(self.result)
-            self.status.setText("상단에서 색을 고르고 이미지에 사각형을 그은 뒤, 왼쪽에 그 위치에 추가할 내용을 입력하세요.")
+            self.status.setText("색과 선택 도구를 고른 뒤 이미지에 표시하세요. 붓으로 여러 번 칠해 영역을 더할 수 있어요.")
         elif not self._controls_busy:
             self._show_adjusted()
         ready=self.result is not None and not enabled and not self.running
@@ -312,7 +379,7 @@ class ResultWindow(QDialog):
     def _start_partial(self):
         if not self.partial_button.isEnabled():
             return
-        marks=tuple((k,QRect(self._marks[k]),self._mark_notes[k].strip()) for k in MARKS if k in self._marks)
+        marks=tuple((k,as_region(self._marks[k]) if isinstance(self._marks[k],QRegion) else QRect(self._marks[k]),self._mark_notes[k].strip()) for k in MARKS if k in self._marks)
         if self._marked_callback is not None:
             self._marked_callback(self.result,marks)
         else:
@@ -704,6 +771,8 @@ class RenderTools(QObject):
         if d.exec()==QDialog.DialogCode.Accepted:
             try:
                 store_settings(self.settings,d.saved)
+                if self.dialog is not None:
+                    self.dialog.set_render_profile(read_settings(self.settings))
             except OSError as err:
                 QMessageBox.warning(self.window,"실사화 설정",str(err))
 
@@ -716,7 +785,7 @@ class RenderTools(QObject):
             self.dialog.show();self.dialog.raise_();self.dialog.activateWindow()
             return
         self.dialog=ResultWindow(self.window,None,None,None,None,read_settings(self.settings),
-            history_roots=self.history_roots(),history_settings=self.settings,on_start=self._start_job,on_partial=self._start_partial_job,on_marked=self._start_marked_job)
+            history_roots=self.history_roots(),history_settings=self.settings,on_start=self._start_job,on_partial=self._start_partial_job,on_marked=self._start_marked_job,on_settings=self.configure)
         self.dialog.ended.connect(self.clear)
         self.dialog.show()
         self.refresh()
@@ -776,14 +845,15 @@ class RenderTools(QObject):
             QMessageBox.warning(d,"표시 영역 수정","현재 모델의 추론 수준을 확인하지 못했습니다.")
             return
         try:
-            frame,region,inner,masks,mapped=prepare_marked_patch(base,marks)
+            frame,region,inner,masks,mapped=prepare_marked_patch(base,marks,blend=True)
         except (ValueError,RuntimeError,MemoryError) as error:
             QMessageBox.warning(d,"표시 영역 수정",str(error))
             return
         summary="\n".join(f"{label}: {note}" for label,_,note in marks)
         if QMessageBox.question(d,"Codex 표시 영역 전송 확인",
-            "표시한 영역을 묶은 이미지 한 장과 아래 수정 지시를 Codex로 전송합니다. "
-            "영역 사이의 배경도 문맥으로 전송되지만, 표시 영역에만 결과를 합성합니다.\n\n"+summary,
+            "표시 주변이 포함된 원본 이미지와 색상 영역표, 아래 수정 지시를 Codex로 전송합니다. "
+            "표시 주변은 배경의 색·빛·그림자를 맞추기 위한 참고 이미지에 포함됩니다. 합성은 표시한 영역 안쪽에만 적용합니다.\n"
+            f"추론: {MODELS[st['Model']]} / {EFFORTS[st['Effort']]}\n\n"+summary,
             QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
             return
@@ -797,9 +867,12 @@ class RenderTools(QObject):
             work=Path(tempfile.mkdtemp(prefix="DASketch-Marks-"))
             source=work/"source.png"
             save_png(frame,source)
+            guide=work/"mask-guide.png"
+            save_png(marked_guide(frame,inner,region,masks,(item[0] for item in marks)),guide)
+            st["MarkGuide"]=guide
             d.launch_partial(base,source,work,target,st,region,inner,frame.width(),masks)
         except (OSError,ValueError,RuntimeError,MemoryError) as error:
-            for folder,name in ((target,"원본.png"),(work,"source.png")):
+            for folder,name in ((target,"원본.png"),(work,"source.png"),(work,"mask-guide.png")):
                 if folder is not None:
                     try:
                         (folder/name).unlink(missing_ok=True);folder.rmdir()
@@ -832,7 +905,7 @@ class RenderTools(QObject):
             save_png(frame,source)
             d.launch_partial(base,source,work,target,st,region,rect,frame.width())
         except (OSError,ValueError,RuntimeError,MemoryError) as error:
-            for folder,name in ((target,"원본.png"),(work,"source.png")):
+            for folder,name in ((target,"원본.png"),(work,"source.png"),(work,"mask-guide.png")):
                 if folder is not None:
                     try:
                         (folder/name).unlink(missing_ok=True);folder.rmdir()

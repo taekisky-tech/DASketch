@@ -87,6 +87,9 @@ try {
         if ($LASTEXITCODE) { throw 'Photoreal completion and bounded marked-edit regression failed' }
         & .\scripts\verify_dasketch_128_upgrade.ps1 -NewSetup (Resolve-Path $setup).Path -Python $pythonExe -Version $version
     }
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $version -eq '1.2.9') {
+        & .\scripts\verify_dasketch_129_upgrade.ps1 -NewSetup (Resolve-Path $setup).Path -Python $pythonExe -Version $version
+    }
     Write-Output (Resolve-Path $setup).Path
 } finally {
     Pop-Location

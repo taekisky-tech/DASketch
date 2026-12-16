@@ -148,9 +148,13 @@ class HistoryPanel(QFrame):
         self.note.setText(f"최근 결과 {len(self.entries)}개 · 클릭하여 열기" if self.entries else "저장된 결과가 없습니다.")
         return self.entries
 
+# Keep the same contrast while painting and after release; rect shading is unchanged.
+BRUSH_OVERLAY_ALPHA=100
+
 class ZoomImageView(QGraphicsView):
     zoom_text=Signal(str)
     region_changed=Signal(object)
+    stroke_committed=Signal(object)
     def __init__(self,parent=None):
         super().__init__(parent)
         self.canvas=QGraphicsScene(self)
@@ -169,32 +173,115 @@ class ZoomImageView(QGraphicsView):
         self.selecting=False
         self.region=QRect()
         self._anchor=None
+        from PySide6.QtGui import QColor,QPainterPath,QRegion
+        self._paint_mode="brush"
+        self._diameter=48
+        self._stroke=None
+        self._stroke_position=None
+        self._active_committed=QRegion()
+        self._active_paint="#f25f62"
+        self._stroke_item=self.canvas.addPath(QPainterPath())
+        self._stroke_item.setZValue(2)
+        self._stroke_item.hide()
+        self._last_brush_point=None
+        halo=QPen(QColor(12,14,18,225));halo.setCosmetic(True);halo.setWidth(3)
+        ring=QPen(QColor("white"));ring.setCosmetic(True);ring.setWidth(1)
+        self._brush_halo=self.canvas.addEllipse(QRectF(),halo)
+        self._brush_halo.setZValue(3)
+        self._brush_tip=self.canvas.addEllipse(QRectF(),ring)
+        self._brush_tip.setZValue(4)
+        self._hide_brush_tip()
+        self.setMouseTracking(True)
+        self.viewport().setMouseTracking(True)
         pen=QPen(Qt.GlobalColor.cyan);pen.setCosmetic(True);pen.setWidth(2)
         self._box=self.canvas.addRect(QRectF(),pen)
         self._box.setZValue(1)
         self._box.hide()
+        self._oval=self.canvas.addEllipse(QRectF(),pen)
+        self._oval.setZValue(2)
+        self._oval.hide()
     def set_marked_rectangles(self, choices, active_color):
         from PySide6.QtGui import QColor,QBrush
         pen=QPen(QColor(active_color));pen.setCosmetic(True);pen.setWidth(2)
         self._box.setPen(pen)
+        self._oval.setPen(pen)
         self._box.hide()
+        self._oval.hide()
         for item in getattr(self,"_marked_items",()):
             self.canvas.removeItem(item)
         self._marked_items=[]
         if not self.selecting:
             return
+        from PySide6.QtGui import QRegion
+        from views.dasketch_brush_mask import painted_outline
+        self._active_paint=active_color
+        self._active_committed=QRegion()
         for color,rect in choices:
+            if color==active_color:
+                self._active_committed=QRegion(rect)
             edge=QPen(QColor(color));edge.setCosmetic(True);edge.setWidth(3)
             shade=QColor(color);shade.setAlpha(54)
-            item=self.canvas.addRect(QRectF(rect),edge,QBrush(shade))
+            if isinstance(rect,QRegion):
+                shade.setAlpha(BRUSH_OVERLAY_ALPHA)
+                item=self.canvas.addPath(painted_outline(rect),QPen(Qt.PenStyle.NoPen),QBrush(shade))
+            else:
+                item=self.canvas.addRect(QRectF(rect),edge,QBrush(shade))
             item.setZValue(1)
             self._marked_items.append(item)
+
+    def set_paint_tool(self, mode, diameter):
+        self._paint_mode=mode
+        self._diameter=max(12,min(256,diameter))
+        self._stroke=None
+        self._anchor=None
+        self._stroke_item.hide()
+        self._box.hide()
+        self._oval.hide()
+        self._hide_brush_tip()
+
+    def _hide_brush_tip(self):
+        self._brush_tip.hide()
+        self._brush_halo.hide()
+
+    def set_brush_diameter(self,diameter,*,show=False):
+        self._diameter=max(12,min(256,diameter))
+        if not (show and self.selecting and self._paint_mode=="brush" and not self.sceneRect().isEmpty()):
+            return
+        area=self.sceneRect().intersected(self.mapToScene(self.viewport().rect()).boundingRect())
+        if area.isEmpty():
+            return
+        point=self._last_brush_point
+        if point is None or not area.contains(point):
+            point=area.center()
+        self._paint_tip(point)
+
+    def _paint_tip(self,point):
+        visible=self.selecting and self._paint_mode=="brush" and self.sceneRect().contains(point)
+        if not visible:
+            self._hide_brush_tip()
+            return
+        self._last_brush_point=QPointF(point)
+        r=self._diameter/2
+        rect=QRectF(point.x()-r,point.y()-r,self._diameter,self._diameter)
+        self._brush_halo.setRect(rect)
+        self._brush_tip.setRect(rect)
+        self._brush_halo.show()
+        self._brush_tip.show()
+
+    def leaveEvent(self,event):
+        self._hide_brush_tip()
+        super().leaveEvent(event)
 
     def set_selection(self, enabled):
         self.selecting=enabled
         self._anchor=None
         self.region=QRect()
+        self._stroke=None
+        self._stroke_item.hide()
+        self._last_brush_point=None
+        self._hide_brush_tip()
         self._box.hide()
+        self._oval.hide()
         self.setDragMode(QGraphicsView.DragMode.NoDrag if enabled else QGraphicsView.DragMode.ScrollHandDrag)
         self.viewport().setCursor(Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.OpenHandCursor)
         self.region_changed.emit(QRect())
@@ -202,30 +289,74 @@ class ZoomImageView(QGraphicsView):
         p=self.mapToScene(event.position().toPoint())
         return QPointF(max(0.,min(p.x(),float(self.logical_size.width()))),
                        max(0.,min(p.y(),float(self.logical_size.height()))))
-    def _draw_selection(self, end):
+    def _draw_selection(self,end,circle=False):
+        if circle and self._paint_mode=="ellipse":
+            dx,dy=(end-self._anchor).x(),(end-self._anchor).y()
+            span=min(abs(dx),abs(dy))
+            end=self._anchor+QPointF(span if dx>=0 else -span,span if dy>=0 else -span)
         rect=QRectF(self._anchor,end).normalized()
         x,y=floor(rect.left()),floor(rect.top())
-        self.region=QRect(x,y,ceil(rect.right())-x,ceil(rect.bottom())-y)
-        self._box.setRect(QRectF(self.region))
-        self._box.setVisible(not self.region.isEmpty())
+        w,h=ceil(rect.right())-x,ceil(rect.bottom())-y
+        if circle and self._paint_mode=="ellipse":
+            w=h=min(w,h)
+        self.region=QRect(x,y,w,h)
+        item=self._oval if self._paint_mode=="ellipse" else self._box
+        item.setRect(QRectF(self.region))
+        item.setVisible(not self.region.isEmpty())
+
+    def _add_brush_point(self,point):
+        from views.dasketch_brush_mask import brush_segment,painted_outline
+        bounds=QRect(0,0,self.logical_size.width(),self.logical_size.height())
+        self._stroke=self._stroke.united(brush_segment(self._stroke_position,point,self._diameter,bounds))
+        self._stroke_position=point
+        self._stroke_item.setPath(painted_outline(self._stroke.subtracted(self._active_committed)))
+
     def mousePressEvent(self,event):
         if self.selecting and event.button()==Qt.MouseButton.LeftButton:
             if self.sceneRect().contains(self.mapToScene(event.position().toPoint())):
-                self._anchor=self._selection_point(event)
-                self._draw_selection(self._anchor)
+                point=self._selection_point(event)
+                if self._paint_mode=="brush":
+                    from PySide6.QtGui import QColor,QBrush,QRegion
+                    self._stroke_position=point
+                    self._stroke=QRegion()
+                    color=QColor(self._active_paint);color.setAlpha(BRUSH_OVERLAY_ALPHA)
+                    self._stroke_item.setPen(QPen(Qt.PenStyle.NoPen))
+                    self._stroke_item.setBrush(QBrush(color))
+                    self._add_brush_point(point)
+                    self._stroke_item.show()
+                    self._paint_tip(point)
+                else:
+                    self._anchor=point
+                    self._draw_selection(self._anchor)
             event.accept();return
         super().mousePressEvent(event)
     def mouseMoveEvent(self,event):
+        if self.selecting and self._paint_mode=="brush":
+            self._paint_tip(self.mapToScene(event.position().toPoint()))
+        if self._stroke is not None:
+            point=self._selection_point(event)
+            if (self._stroke_position-point).manhattanLength()>=1:
+                self._add_brush_point(point)
+            event.accept();return
         if self._anchor is not None:
-            self._draw_selection(self._selection_point(event))
+            self._draw_selection(self._selection_point(event),bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             event.accept();return
         super().mouseMoveEvent(event)
     def mouseReleaseEvent(self,event):
         if self.selecting and event.button()==Qt.MouseButton.LeftButton:
+            if self._stroke is not None:
+                point=self._selection_point(event)
+                if self._stroke_position!=point:
+                    self._add_brush_point(point)
+                pixels=self._stroke
+                self._stroke=None
+                self._stroke_item.hide()
+                if not pixels.isEmpty():self.stroke_committed.emit(pixels)
             if self._anchor is not None:
-                self._draw_selection(self._selection_point(event))
+                self._draw_selection(self._selection_point(event),bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier))
                 self._anchor=None
-                self.region_changed.emit(QRect(self.region))
+                from views.dasketch_brush_mask import ellipse_region
+                self.region_changed.emit(ellipse_region(self.region) if self._paint_mode=="ellipse" else QRect(self.region))
             event.accept();return
         super().mouseReleaseEvent(event)
     def _fit_factor(self):
@@ -276,6 +407,10 @@ class ZoomImageView(QGraphicsView):
             event.ignore()
     def mouseDoubleClickEvent(self,event):
         if event.button()==Qt.MouseButton.LeftButton:
+            if self.selecting and self._paint_mode=="brush":
+                # Qt sends a double-click event instead of the second press.
+                self.mousePressEvent(event)
+                return
             if not self.selecting:self.fit_image()
             event.accept()
         else:
