@@ -83,6 +83,7 @@ from tools.text import TextTool
 from tools.move import MoveTool
 from tools.rotate import RotateTool
 from tools.scale import ScaleTool
+from tools.area_stretch import AreaStretchTool
 from tools.fillet import FilletTool
 from tools.followme import FollowMeTool
 from tools.rotated_rectangle import RotatedRectangleTool
@@ -670,6 +671,7 @@ class MainWindow(QMainWindow):
             "move": MoveTool(),
             "rotate": RotateTool(),
             "scale": ScaleTool(),
+            "area_stretch": AreaStretchTool(),
             "flip": FlipTool(),
             "followme": FollowMeTool(),
             "fillet": FilletTool(),
@@ -1554,7 +1556,7 @@ class MainWindow(QMainWindow):
              ["line", "freehand", "rectangle", "rotated_rect", "circle",
               "polygon", "arc", "arc3", "center_arc", "pie"]),
             # Push/Pull first (Marco, 2026-09-14), then move, rotate, scale, flip…
-            ("modify", tr("Modify"), ["pushpull", "move", "rotate", "scale", "flip", "followme", "offset", "fillet"]),
+            ("modify", tr("Modify"), ["pushpull", "move", "rotate", "scale", "area_stretch", "flip", "followme", "offset", "fillet"]),
             ("annotate", tr("Annotate"), ["tape", "protractor", "guide_point", "north", "dimension", "text", "geopath"]),
             ("sections", tr("Sections"), ["section", "section_box"]),
             # The Solid Tools toolbar, in the usual order.
@@ -2598,7 +2600,7 @@ class MainWindow(QMainWindow):
         # Tools menu (select/modify/measure — drawing lives in Draw)
         tools_menu = menubar.addMenu(tr("Tools"))
         for keys in (("select", "lasso", "eraser", "paint"),
-                     ("move", "rotate", "scale", "flip"),
+                     ("move", "rotate", "scale", "area_stretch", "flip"),
                      ("pushpull", "followme", "offset", "fillet"),
                      ("tape", "protractor", "guide_point", "north"),
                      ("dimension", "text"),
@@ -5638,7 +5640,7 @@ class MainWindow(QMainWindow):
         # Select is where Repeat is pressed FROM, and the two tools entered
         # from a right-click need the face or group that click was on.
         if key not in ("select", "texture_position", "change_axes",
-                       "scale_manager"):
+                       "scale_manager", "area_stretch"):
             self._remember_command(tool.name,
                                    lambda k=key: self._activate_tool(k))
 

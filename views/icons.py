@@ -819,6 +819,22 @@ def _fillet(p, ink):
     p.restore()
 
 
+def _area_stretch(p, ink):
+    p.save()
+    p.setPen(_Pen(ink, 2.4))
+    p.setBrush(Qt.NoBrush)
+    p.drawPolygon(QPolygonF([QPointF(8, 25), QPointF(17, 19), QPointF(29, 22),
+                             QPointF(29, 34), QPointF(20, 41), QPointF(8, 36)]))
+    p.drawPolyline(QPolygonF([QPointF(8, 25), QPointF(20, 30), QPointF(29, 22)]))
+    p.drawLine(QPointF(20, 30), QPointF(20, 41))
+    p.setPen(_Pen(QColor("#e78b46"), 2.6, Qt.DashLine))
+    p.drawRect(QRectF(24, 16, 11, 24))
+    p.setPen(_Pen(QColor("#f05f48"), 3.3))
+    p.drawLine(QPointF(24, 11), QPointF(42, 11))
+    p.drawPolyline(QPolygonF([QPointF(36, 5), QPointF(42, 11), QPointF(36, 17)]))
+    p.restore()
+
+
 def _move(p, ink):
     p.drawLine(QPointF(24, 10), QPointF(24, 38))
     p.drawLine(QPointF(10, 24), QPointF(38, 24))
@@ -3181,7 +3197,7 @@ _DRAW = {
     "rotate": _rotate, "scale": _scale, "flip": _flip, "followme": _followme, "pushpull": _pushpull, "offset": _offset, "fillet": _fillet,
     "bridge": _bridge, "make_faces": _make_faces,
     "make_faces_extrude": _make_faces_extrude,
-    "move": _move, "paint": _paint, "eyedropper": _eyedropper,
+    "move": _move, "area_stretch": _area_stretch, "paint": _paint, "eyedropper": _eyedropper,
     "dimension": _dimension, "dimension_chain": _dimension_chain,
     "dimension_radius": _dimension_radius,
     "dimension_baseline": _dimension_baseline,

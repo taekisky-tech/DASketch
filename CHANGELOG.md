@@ -4,6 +4,12 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.2.7]
+
+- 수정 도구막대에 영역 늘리기를 추가했습니다. 두 모서리로 사각 영역을 지정한 다음, 이동 기준점을 스냅하고 거리 입력 또는 축 방향 클릭으로 적용합니다.
+- 닫힌 일반 그룹과 컴포넌트에서 동작합니다. 수정한 컴포넌트 사본만 새 정의로 분리하며, 다른 사본은 그대로 둡니다.
+- 선택한 정점은 빨간색으로 표시되고, 적용이 끝나면 선택 도구로 돌아갑니다. Ctrl+Z 한 번으로 늘리기와 사본 분리를 함께 취소합니다.
+
 ## [1.2.6]
 
 - 실사화 창에서 작업을 시작하고, 이전 결과를 다시 열어 확대·보정하거나 선택 결과를 삭제할 수 있습니다.

@@ -77,6 +77,11 @@ try {
         if ($LASTEXITCODE) { throw 'Photoreal prompt or SKP scene regression failed' }
         & .\scripts\verify_dasketch_126_upgrade.ps1 -NewSetup (Resolve-Path $setup).Path -Python $pythonExe -Version $version
     }
+    if ($env:GITHUB_ACTIONS -eq 'true' -and $version -eq '1.2.7') {
+        & $pythonExe scripts/run_windows_tests.py -q tests/test_dasketch_area_stretch.py
+        if ($LASTEXITCODE) { throw 'Area Stretch safety regression failed' }
+        & .\scripts\verify_dasketch_127_upgrade.ps1 -NewSetup (Resolve-Path $setup).Path -Python $pythonExe -Version $version
+    }
     Write-Output (Resolve-Path $setup).Path
 } finally {
     Pop-Location
