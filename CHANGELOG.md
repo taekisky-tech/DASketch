@@ -4,6 +4,14 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.2.6]
+
+- 실사화 창에서 작업을 시작하고, 이전 결과를 다시 열어 확대·보정하거나 선택 결과를 삭제할 수 있습니다.
+- 사각형과 프롬프트로 부분 렌더링하고 선택 바깥 픽셀을 그대로 둔 채 새 결과로 저장합니다.
+
+- 실사화에 v5 기본 프롬프트를 적용하고 설정에서 내용을 볼 수 있도록 했습니다. 저장한 추가 프롬프트는 유지됩니다.
+- SKP에서 새 장면을 가져오면 화면 아래에 장면 탭을 표시하고 새 장면 개수를 알려줍니다. 같은 이름의 장면은 덮어쓰지 않습니다.
+
 ## [1.2.5]
 
 - Windows에서 Codex 실사화, 원본·결과 팝업과 이미지 크기·추론·원본 유지·프롬프트 설정을 추가했습니다.

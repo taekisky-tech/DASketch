@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Settings for the isolated one-click DASketch test."""
+"""Settings for optional Codex photorealization in DASketch."""
 import json
 from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QGridLayout, QGroupBox, QLabel, QMessageBox, QPlainTextEdit,
-    QSlider, QVBoxLayout)
+    QSlider, QToolButton, QVBoxLayout)
+
+from core.dasketch_render_prompt import DEFAULT_PHOTOREAL_PROMPT, PHOTOREAL_PROMPT_VERSION
 
 WIDTHS = (1024, 1600, 2048, 3072, 3840)
 MODELS = {"": "Codex 기본 모델", "gpt-6.1-terra": "GPT-6.1 Terra", "gpt-6.2-sol": "GPT-6.2 Sol"}
@@ -48,6 +50,10 @@ def read_settings(store):
     if result["Effort"] not in EFFORTS:
         result["Effort"] = ""
     result["Strength"] = max(0, min(100, result["Strength"]))
+    # Existing v1.2.5 profiles may already contain the identical text as
+    # their optional guidance. Do not send it twice or change the stored key.
+    if result["Prompt"].strip() == DEFAULT_PHOTOREAL_PROMPT:
+        result["Prompt"] = ""
     if len(result["Prompt"]) > 4000:
         result["Prompt"] = result["Prompt"][:4000]
     return result
@@ -66,7 +72,7 @@ def store_settings(store, settings):
 def confirm_text(settings):
     locks = ", ".join(label for k,label in LOCKS.items() if settings[k]) or "선택 없음"
     output = f"가로 {settings['Width']:,} px로 저장" if settings["SizeResult"] else "생성된 크기 그대로 저장"
-    prompt = "입력한 프롬프트도 함께 보냅니다." if settings["Prompt"].strip() else "추가 프롬프트 없음"
+    prompt = "기본 프롬프트와 입력한 추가 요청을 함께 보냅니다." if settings["Prompt"].strip() else "기본 프롬프트만 보냅니다 (추가 요청 없음)."
     return (f"현재 화면 PNG 한 장을 기존 ChatGPT 계정의 Codex 이미지 도구에 보냅니다.\n"
             f"전송: 가로 {settings['Width']:,} px / 결과: {output}\n"
             f"추론: {MODELS[settings['Model']]} / {EFFORTS[settings['Effort']]}\n"
@@ -121,7 +127,26 @@ class RenderSettingsDialog(QDialog):
         hint.setWordWrap(True)
         g.addWidget(hint,4,0,1,2)
         layout.addWidget(group)
-        layout.addWidget(QLabel("추가 프롬프트 (한글 입력 가능)"))
+        self.default_prompt_button = QToolButton(self)
+        self.default_prompt_button.setText(f"기본 프롬프트 보기 · 실사화 v{PHOTOREAL_PROMPT_VERSION}")
+        self.default_prompt_button.setCheckable(True)
+        self.default_prompt_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.default_prompt_button.setArrowType(Qt.ArrowType.RightArrow)
+        layout.addWidget(self.default_prompt_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.default_prompt_view = QPlainTextEdit(DEFAULT_PHOTOREAL_PROMPT, self)
+        self.default_prompt_view.setReadOnly(True)
+        self.default_prompt_view.setAccessibleName("실사화 기본 프롬프트")
+        self.default_prompt_view.setFixedHeight(115)
+        self.default_prompt_view.setHidden(True)
+        layout.addWidget(self.default_prompt_view)
+
+        def show_default_prompt(visible):
+            self.default_prompt_view.setVisible(visible)
+            self.default_prompt_button.setArrowType(
+                Qt.ArrowType.DownArrow if visible else Qt.ArrowType.RightArrow)
+
+        self.default_prompt_button.toggled.connect(show_default_prompt)
+        layout.addWidget(QLabel("추가 프롬프트 (기본 지시에 더할 요청)"))
         self.prompt = QPlainTextEdit(settings["Prompt"])
         self.prompt.setPlaceholderText("예: 오른쪽 창에서 들어오는 오후 햇빛과 부드러운 그림자를 표현해 주세요.")
         self.prompt.setMinimumHeight(100)

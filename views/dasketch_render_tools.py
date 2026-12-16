@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import shutil
 import tempfile
 from threading import Event
 
-from PySide6.QtCore import QObject,QThread,QSettings,QStandardPaths,Qt,QTimer,Signal,Slot
-from PySide6.QtGui import QAction,QImage,QImageReader,QPixmap
-from PySide6.QtWidgets import (QApplication,QDialog,QFileDialog,QHBoxLayout,QLabel,
+from PySide6.QtCore import QObject,QThread,QSettings,QStandardPaths,Qt,QTimer,Signal,Slot,QSize,QUrl,QRect
+from PySide6.QtGui import QAction,QImage,QImageReader,QPixmap,QDesktopServices
+from PySide6.QtWidgets import (QApplication,QDialog,QFileDialog,QHBoxLayout,QLabel,QLineEdit,
     QMessageBox,QPushButton,QToolBar,QVBoxLayout)
 
 from core import dasketch_render_runner as runner
 from views.dasketch_render_settings import (RenderSettingsDialog,confirm_text,local_levels,offered,
     read_settings,store_settings)
+from views.dasketch_image_adjust import ImageAdjustPanel,process,allowed_scale
+from views.dasketch_render_history import HistoryPanel,ZoomImageView,read_image
+
+from views.dasketch_partial_patch import prepare_patch,composite_patch
 
 def is_windows():
     import sys
@@ -31,9 +36,10 @@ class JobWorker(QObject):
     result=Signal(object)
     failed=Signal(str)
     finished=Signal()
-    def __init__(self, source, work, settings, cancel):
+    def __init__(self, source, work, settings, cancel, partial=None):
         super().__init__()
         self.source,self.work,self.settings,self.cancel=source,work,settings,cancel
+        self.partial=partial
     @Slot()
     def run(self):
         try:
@@ -45,33 +51,80 @@ class JobWorker(QObject):
             img=q.read()
             if img.isNull():
                 raise ValueError("결과 이미지를 열 수 없습니다.")
+            if self.partial is not None and not self.cancel.is_set():
+                img=composite_patch(self.partial[0],img,*self.partial[1:])
             self.result.emit(img)
         except runner.Cancelled:
             self.failed.emit("실사화를 취소했습니다. 원본은 변경되지 않았습니다.")
-        except (OSError,RuntimeError,ValueError) as exc:
+        except (OSError,RuntimeError,ValueError,MemoryError) as exc:
             self.failed.emit(str(exc))
         finally:
             self.finished.emit()
 
+class EditSaveWorker(QObject):
+    finished=Signal(str)
+    def __init__(self, image, values, scale, detail, target):
+        super().__init__()
+        self.image,self.values,self.scale,self.detail,self.target=image,values,scale,detail,target
+
+    @Slot()
+    def run(self):
+        error=""
+        try:
+            save_png(process(self.image,self.values,self.scale,self.detail),self.target)
+        except (OSError,ValueError,RuntimeError,MemoryError) as ex:
+            error=str(ex) or "메모리가 부족합니다. 확대 배율을 낮춰 주세요."
+        finally:
+            self.finished.emit(error)
+
 class ResultWindow(QDialog):
     ended=Signal()
-    def __init__(self, owner, original, source, working, target, settings):
+    def __init__(self, owner, original, source, working, target, settings, *, demo_image=None,
+                 history_roots=(), history_settings=None, on_start=None, on_partial=None):
         super().__init__(owner)
         self.setWindowTitle("DASketch 실사화 결과")
-        self.resize(950,670)
+        self.resize(1250,740)
+        self.setMinimumSize(720,425)
         self.original,self.shown,self.result=original,original,None
         self.saved_folder,self.working,self.settings=target,working,settings
-        self.cancel,self.running=Event(),True
+        self.cancel,self.running=Event(),False
+        self._history_settings=history_settings
+        self._active_result_path=None
+        self._loading_history=False
+        self._start_callback=on_start
+        self._can_start=False
+        self._partial_callback=on_partial
+        self._partial_target=None
+        self._controls_busy=False
         self.close_after=False
+        self._save_thread=None
+        self._save_worker=None
+        self._save_target=None
+        self._preview_source=None
+        self._edit_limited=False
         box=QVBoxLayout(self)
         row=QHBoxLayout()
         box.addLayout(row)
+        self.begin_button=QPushButton("실사화 시작")
+        self.begin_button.setVisible(on_start is not None)
+        self.begin_button.setEnabled(False)
+        self.begin_button.clicked.connect(self._begin_clicked)
+        row.addWidget(self.begin_button)
+        self.fit_button=QPushButton("화면 맞춤")
+        row.addWidget(self.fit_button)
+        self.zoom_info=QLabel("맞춤")
+        row.addWidget(self.zoom_info)
         self.show_original=QPushButton("원본")
         self.show_original.clicked.connect(lambda: self._show(self.original))
         row.addWidget(self.show_original)
         self.show_result=QPushButton("결과")
-        self.show_result.clicked.connect(lambda: self._show(self.result))
+        self.show_result.setToolTip("생성 결과와 현재 보정을 표시합니다. 보정 전 결과는 아래 버튼으로 비교합니다.")
+        self.show_result.clicked.connect(self._show_adjusted)
         row.addWidget(self.show_result)
+        self.show_raw=QPushButton("보정 전")
+        self.show_raw.clicked.connect(lambda: self._show(self.result))
+        self.show_raw.setEnabled(False)
+        row.addWidget(self.show_raw)
         self.save=QPushButton("다른 이름으로 저장")
         self.save.clicked.connect(self._save_copy)
         row.addWidget(self.save)
@@ -80,18 +133,176 @@ class ResultWindow(QDialog):
         self.close_button=QPushButton("취소")
         self.close_button.clicked.connect(self.close)
         row.addWidget(self.close_button)
-        self.preview=QLabel()
-        self.preview.setStyleSheet("QLabel{background:#151922}")
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setMinimumSize(120,120)
+        self.preview=ZoomImageView(self)
+        self.fit_button.clicked.connect(self.preview.fit_image)
+        self.preview.zoom_text.connect(self.zoom_info.setText)
         from PySide6.QtWidgets import QSizePolicy
         self.preview.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Ignored)
-        box.addWidget(self.preview,1)
-        self.status=QLabel("Codex 실사화 중…")
+        contents=QHBoxLayout()
+        self.history=HistoryPanel(history_roots,self)
+        self.history.chosen.connect(self._load_history)
+        self.history.delete_requested.connect(self._delete_history)
+        contents.addWidget(self.history,0)
+        contents.addWidget(self.preview,1)
+        self.adjustments=ImageAdjustPanel(self)
+        contents.addWidget(self.adjustments,0)
+        box.addLayout(contents,1)
+        controls=QHBoxLayout()
+        self.partial_toggle=QPushButton("부분 수정 영역 선택")
+        self.partial_toggle.setCheckable(True)
+        self.partial_toggle.toggled.connect(self._select_region)
+        self.partial_prompt=QLineEdit()
+        self.partial_prompt.setPlaceholderText("예: 선택한 쿠션의 색상만 짙은 청록색으로 바꾸기")
+        self.partial_prompt.setMaxLength(2000)
+        self.partial_prompt.textChanged.connect(self._update_partial)
+        self.partial_button=QPushButton("부분 렌더링")
+        self.partial_button.clicked.connect(self._start_partial)
+        self.preview.region_changed.connect(self._update_partial)
+        for control in (self.partial_toggle,self.partial_prompt,self.partial_button):
+            controls.addWidget(control,1 if control is self.partial_prompt else 0)
+        box.addLayout(controls)
+        self._update_partial()
+        self.adjustments.save.clicked.connect(self._save_copy)
+        self.adjustments.folder.clicked.connect(self._open_result_folder)
+        self._preview_timer=QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(60)
+        self._preview_timer.timeout.connect(self._show_adjusted)
+        for slider in self.adjustments.sliders.values():
+            slider.valueChanged.connect(self._preview_changed)
+        self.adjustments.detail.toggled.connect(self._preview_changed)
+        self.adjustments.scales.idClicked.connect(self._preview_changed)
+        self.status=QLabel("실사화 시작을 누르거나, 왼쪽에서 이전 결과를 선택하세요.")
         self.status.setWordWrap(True)
         box.addWidget(self.status)
+        self.show_original.setEnabled(original is not None and not original.isNull())
+        self._show(original)
+        self.history.refresh()
+        if demo_image is not None:
+            self.setWindowTitle("DASketch 이미지 보정 · 공개 샘플 (Codex 미사용)")
+            self._done(demo_image)
+            self.running=False
+            self.close_button.setText("닫기")
+            self.status.setText("공개 샘플입니다. 오른쪽 보정값을 움직여 보세요. Codex는 사용하지 않았습니다.")
+            return
+        if source is not None:
+            self.launch_job(original,source,working,target,settings)
+        else:
+            self.close_button.setText("닫기")
+
+    def set_start_available(self,available):
+        self._can_start=available
+        self.begin_button.setEnabled(bool(self._start_callback and available and not self.running and self._save_thread is None))
+        self._update_partial()
+        self.begin_button.setToolTip("현재 모델 화면을 Codex로 실사화" if available else "Codex CLI를 찾지 못했습니다.")
+
+    def _update_partial(self,*args):
+        free=self._partial_callback is not None and self._can_start and self.result is not None and not self.running and self._save_thread is None
+        self.partial_toggle.setEnabled(bool(free))
+        self.partial_toggle.setToolTip("보정 전 결과에서 수정 영역을 드래그합니다." if self._can_start else "Codex CLI를 찾지 못했습니다.")
+        selecting=self.partial_toggle.isChecked()
+        self.partial_prompt.setEnabled(bool(free and selecting))
+        rect=self.preview.region
+        self.partial_button.setEnabled(bool(free and selecting and rect.width()>=12 and rect.height()>=12 and self.partial_prompt.text().strip()))
+
+    def _select_region(self,enabled):
+        self._preview_timer.stop()
+        self.preview.set_selection(enabled)
+        if enabled:
+            self._show(self.result)
+            self.status.setText("보정 전 이미지에서 수정할 사각형을 드래그하고 아래에 수정 내용을 입력하세요.")
+        elif not self._controls_busy:
+            self._show_adjusted()
+        ready=self.result is not None and not enabled and not self.running
+        self.adjustments.setEnabled(ready);self.save.setEnabled(ready)
+        self.show_raw.setEnabled(ready);self.show_result.setEnabled(ready)
+        self.show_original.setEnabled(not enabled and self.original is not None)
+        self._update_partial()
+
+    def _start_partial(self):
+        if self.partial_button.isEnabled():
+            self._partial_callback(self.result,QRect(self.preview.region),self.partial_prompt.text().strip())
+
+    def _delete_history(self,entry):
+        if self.running or self._save_thread is not None:
+            return
+        if QMessageBox.question(self,"작업 기록 삭제",
+            f"선택한 '{entry.result.name}'을 휴지통 또는 복구 폴더로 이동할까요? 원본과 다른 결과는 그대로 둡니다.",
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
+            return
+        try:
+            destination=self.history.trash(entry)
+        except OSError as error:
+            self.status.setText(str(error));return
+        if self._history_settings is not None:
+            key=str(entry.result)
+            drafts=self._read_drafts()
+            drafts.pop(key,None)
+            self._history_settings.setValue("adjustment_drafts",json.dumps(drafts,ensure_ascii=False))
+            if self._history_settings.value("last_result","")==key:
+                self._history_settings.remove("last_result")
+            self._history_settings.sync()
+        if entry.result==self._active_result_path:
+            self._preview_timer.stop()
+            self._active_result_path=None
+            self.result=self.original=self.shown=self.saved_folder=self._preview_source=None
+            self.partial_toggle.setChecked(False)
+            self.preview.set_image(None)
+            self.adjustments.reset();self.adjustments.setEnabled(False)
+            for button in (self.show_original,self.show_raw,self.show_result,self.save):
+                button.setEnabled(False)
+        self.history.refresh(self._active_result_path)
+        self._update_partial()
+        self.status.setText(f"선택한 결과를 {destination}로 이동했습니다. 원본과 다른 결과는 그대로입니다.")
+
+    def _begin_clicked(self):
+        if self._start_callback and self._can_start and not self.running and self._save_thread is None:
+            self._start_callback()
+
+    def launch_job(self,original,source,working,target,settings):
+        self._persist_adjustment()
+        self.partial_toggle.setChecked(False)
+        self._loading_history=True
+        try:
+            self._preview_timer.stop()
+            self._active_result_path=None;self._preview_source=None
+            self.result=None
+            self.adjustments.reset();self.adjustments.setEnabled(False)
+            self.adjustments.output.setText("출력: 결과 없음")
+            self.saved_folder,self.working,self.settings=target,working,settings
+            self.original=original
+            self.preview.fit_image();self._show(original)
+            self.show_original.setEnabled(True)
+            self.show_result.setEnabled(False);self.show_raw.setEnabled(False);self.save.setEnabled(False)
+            self.running=True
+            self.cancel=Event()
+            self.history.setEnabled(False)
+            self.close_button.setText("취소")
+            self.set_start_available(self._can_start)
+            self.status.setText("Codex 실사화 중…")
+        finally:
+            self._loading_history=False
+        self._start_worker(source,working,settings)
+
+    def launch_partial(self, base, source, working, target, settings, region, stored_rect, side):
+        self._persist_adjustment()
+        self._controls_busy=True
+        self._partial_target=target
+        self.working=working
+        self.cancel=Event()
+        self.running=True
+        self.partial_toggle.setChecked(False)
+        self.adjustments.setEnabled(False);self.save.setEnabled(False)
+        self.history.setEnabled(False)
+        self.close_button.setText("취소")
+        self.set_start_available(self._can_start)
+        self.status.setText("선택 영역만 Codex 부분 렌더링 중…")
+        self._start_worker(source,working,settings,(base,region,stored_rect,side))
+
+    def _start_worker(self,source,working,settings,partial=None):
         self.thread=QThread(self)
-        self.worker=JobWorker(source,working,settings,self.cancel)
+        self.worker=JobWorker(source,working,settings,self.cancel,partial)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.result.connect(self._done)
@@ -101,20 +312,130 @@ class ResultWindow(QDialog):
         self.thread.finished.connect(self._idle)
         self.thread.start()
 
-    def _show(self, image):
+    def _read_drafts(self):
+        if self._history_settings is None:
+            return {}
+        raw=self._history_settings.value("adjustment_drafts","")
+        try:
+            d=json.loads(raw or "{}")
+            return d if isinstance(d,dict) else {}
+        except (TypeError,ValueError):
+            return {}
+
+    def _persist_adjustment(self):
+        if self.result is None or self._history_settings is None or self._active_result_path is None:
+            return
+        drafts=self._read_drafts()
+        key=str(self._active_result_path)
+        drafts.pop(key,None)
+        if self.adjustments.altered():
+            drafts[key]={"values":self.adjustments.values(), "scale":self.adjustments.scale_factor(),
+                         "detail":self.adjustments.detail.isChecked()}
+        self._history_settings.setValue("adjustment_drafts",json.dumps(dict(list(drafts.items())[-80:]),ensure_ascii=False))
+        self._history_settings.setValue("last_result",key)
+        self._history_settings.sync()
+
+    def select_latest(self):
+        last=self._history_settings.value("last_result","") if self._history_settings is not None else ""
+        entries=self.history.refresh()
+        entry=next((x for x in entries if str(x.result)==last),entries[0] if entries else None)
+        if entry is not None:
+            self._load_history(entry)
+
+    def _load_history(self,entry):
+        if self.running or self._save_thread is not None:
+            return
+        try:
+            result=read_image(entry.result)
+            original=read_image(entry.original) if entry.original else None
+        except (OSError,RuntimeError,ValueError,MemoryError) as e:
+            self.status.setText(str(e) or "이 이미지를 열 수 없습니다.")
+            return
+        self.partial_toggle.setChecked(False)
+        self._preview_timer.stop()
+        self._persist_adjustment()
+        self._loading_history=True
+        try:
+            self.original,self.result=original,result
+            self.saved_folder=entry.result.parent
+            self._active_result_path=entry.result
+            self._preview_source=None
+            self.adjustments.reset()
+            draft=self._read_drafts().get(str(entry.result),{})
+            if isinstance(draft,dict):
+                values=draft.get("values",{})
+                if isinstance(values,dict):
+                    for k,control in self.adjustments.sliders.items():
+                        v=values.get(k,0)
+                        if type(v) is int:control.setValue(v)
+                factor=draft.get("scale",1)
+                if type(factor) is int and allowed_scale(result,factor):
+                    self.adjustments.scale_buttons[factor].setChecked(True)
+                self.adjustments.detail.setChecked(draft.get("detail") is True)
+            self.adjustments.set_image(result)
+            self.show_original.setEnabled(original is not None)
+            self.show_raw.setEnabled(True);self.show_result.setEnabled(True);self.save.setEnabled(True)
+            self.preview.fit_image()
+            self._show_adjusted()
+            found=next((i for i,h in enumerate(self.history.entries) if h.result==entry.result),-1)
+            if found>=0:self.history.items.setCurrentRow(found)
+            self.status.setText("작업 기록에서 열었습니다 · "+entry.result.name)
+        finally:
+            self._loading_history=False
+            self._update_partial()
+
+    def _preview_changed(self,*args):
+        if self.result is not None and not self._loading_history and not self.partial_toggle.isChecked():
+            self.adjustments.set_image(self.result)
+            self._preview_timer.start()
+
+    def _show_adjusted(self):
+        if self.result is None:
+            return
+        try:
+            if not self.adjustments.altered():
+                self._show(self.result)
+                return
+            if self._preview_source is None:
+                self._preview_source=self.result.scaled(QSize(1120,1120),
+                    Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)
+                if self.result.width()<=1120 and self.result.height()<=1120:
+                    self._preview_source=self.result
+            img=process(self._preview_source,self.adjustments.values(),1,self.adjustments.detail.isChecked())
+            self._show(img, logical=self.result.size())
+        except (RuntimeError,ValueError,MemoryError) as e:
+            self.status.setText(str(e) or "보정 미리보기를 만들 메모리가 부족합니다.")
+
+    def _open_result_folder(self):
+        if self.saved_folder is not None and self.saved_folder.is_dir() and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.saved_folder))):
+            self.status.setText("결과 폴더를 열 수 없습니다.")
+
+    def _show(self, image, logical=None):
         if image is not None:
             self.shown=image
-            self.preview.setPixmap(QPixmap.fromImage(image).scaled(self.preview.size(),
-                Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation))
-
-    def resizeEvent(self,event):
-        super().resizeEvent(event)
-        self._show(self.shown)
+            self.preview.set_image(image, logical=logical)
 
     @Slot(object)
     def _done(self,img):
         if self.cancel.is_set():
             self._failed("실사화를 취소했습니다. 원본은 변경되지 않았습니다.")
+            return
+        if self._partial_target is not None:
+            target=self._partial_target
+            try:
+                save_png(img,target/"결과.png")
+                self.original,self.result=self.result,img
+                self._active_result_path=(target/"결과.png").resolve()
+                self.saved_folder=target
+                self._preview_source=None
+                self.adjustments.reset()
+                self.adjustments.set_image(img)
+                self.partial_prompt.clear()
+                self.history.refresh(self._active_result_path)
+                self._show(img)
+                self.status.setText("부분 수정 완료 · 사각형 밖은 그대로 유지됐으며, 새 결과를 저장했습니다.")
+            except (OSError,ValueError,MemoryError) as error:
+                self._failed(str(error))
             return
         mismatch=abs(self.original.width()/self.original.height()-img.width()/img.height())>.005
         try:
@@ -124,6 +445,10 @@ class ResultWindow(QDialog):
                 img=img.scaledToWidth(self.settings["Width"],Qt.TransformationMode.SmoothTransformation)
             save_png(img,self.saved_folder/"결과.png")
             self.result=img
+            self._active_result_path=(self.saved_folder/"결과.png").resolve()
+            self.history.refresh(self._active_result_path)
+            self.adjustments.set_image(img)
+            self.show_raw.setEnabled(True)
             self.show_result.setEnabled(True);self.save.setEnabled(True);self._show(img)
             self.status.setText("완료 · "+("화면 비율이 달라 원본과 비교해 주세요." if mismatch else "결과 PNG를 별도 저장했습니다. 원본과 재질을 비교해 주세요."))
         except (OSError,ValueError) as e:
@@ -136,39 +461,101 @@ class ResultWindow(QDialog):
     @Slot()
     def _idle(self):
         self.running=False
-        shutil.rmtree(self.working,ignore_errors=True)
+        if self.working is not None:
+            shutil.rmtree(self.working,ignore_errors=True)
+        self.working=None
+        if self._partial_target is not None:
+            if not (self._partial_target/"결과.png").is_file():
+                for name in ("원본.png",):
+                    try:(self._partial_target/name).unlink(missing_ok=True)
+                    except OSError:pass
+                try:self._partial_target.rmdir()
+                except OSError:pass
+                self._show_adjusted()
+            self._partial_target=None
+            self._controls_busy=False
+            self.adjustments.setEnabled(self.result is not None)
+            self.save.setEnabled(self.result is not None)
+            self.show_raw.setEnabled(self.result is not None)
+            self.show_result.setEnabled(self.result is not None)
+            self.show_original.setEnabled(self.original is not None)
+        self.history.setEnabled(True)
+        self.set_start_available(self._can_start)
         self.close_button.setText("닫기")
         self.close_button.setEnabled(True)
         if self.close_after:
             self.close()
 
     def _save_copy(self):
-        if self.result is None:
+        if self.result is None or self._save_thread is not None:
             return
-        p,_=QFileDialog.getSaveFileName(self,"결과 저장",str(self.saved_folder/"결과 복사본.png"),"PNG (*.png)")
+        name="결과-보정.png" if self.adjustments.altered() else "결과 복사본.png"
+        suggested=self.saved_folder/name
+        idx=2
+        while suggested.exists():
+            suggested=self.saved_folder/f"{Path(name).stem}-{idx}.png"
+            idx+=1
+        p,_=QFileDialog.getSaveFileName(self,"결과 저장",str(suggested),"PNG (*.png)")
         if not p:
             return
         try:
             target=Path(p)
             if target.suffix.lower()!=".png":
                 target=target.with_suffix(".png")
-            if target.resolve() in {(self.saved_folder/name).resolve() for name in ("원본.png","결과.png")}:
+                if target.exists():
+                    raise ValueError("같은 PNG 이름이 있습니다. 다른 이름을 선택해 주세요.")
+            protected={(self.saved_folder/name).resolve() for name in ("원본.png","결과.png")}
+            protected.add(self._active_result_path)
+            if target.resolve() in protected:
                 raise ValueError("원본이나 기존 결과와 다른 이름을 선택해 주세요.")
-            save_png(self.result,target)
-            self.status.setText("복사본을 저장했습니다.")
+            self._save_target=target
+            self._save_thread=QThread(self)
+            self._save_worker=EditSaveWorker(self.result,self.adjustments.values(),self.adjustments.scale_factor(),
+                                            self.adjustments.detail.isChecked(),target)
+            self._save_worker.moveToThread(self._save_thread)
+            self._save_thread.started.connect(self._save_worker.run)
+            self._save_worker.finished.connect(self._save_report)
+            self._save_worker.finished.connect(self._save_thread.quit)
+            self._save_thread.finished.connect(self._save_worker.deleteLater)
+            self._save_thread.finished.connect(self._save_idle)
+            self.save.setEnabled(False);self.adjustments.save.setEnabled(False)
+            self.history.setEnabled(False)
+            self.set_start_available(self._can_start)
+            self.status.setText("보정본 저장 중…")
+            self._save_thread.start()
         except (OSError,ValueError) as err:
             self._failed(str(err))
+
+    @Slot(str)
+    def _save_report(self,error):
+        self.status.setText(error or ("저장했습니다: "+self._save_target.name))
+
+    @Slot()
+    def _save_idle(self):
+        t,self._save_thread=self._save_thread,None
+        self._save_worker=None
+        self._save_target=None
+        if t is not None:
+            t.deleteLater()
+        self.save.setEnabled(True);self.adjustments.save.setEnabled(True)
+        self.history.setEnabled(True);self.history.refresh(self._active_result_path)
+        self.set_start_available(self._can_start)
 
     def reject(self):
         self.close()
 
     def closeEvent(self,event):
+        if self._save_thread is not None:
+            event.ignore()
+            self.status.setText("보정본을 저장 중입니다. 완료 후 닫아 주세요.")
+            return
         if self.running:
             event.ignore()
             self.close_after=True;self.cancel.set()
             self.close_button.setEnabled(False)
             self.status.setText("취소 중…")
             return
+        self._persist_adjustment()
         event.accept()
         self.ended.emit()
 
@@ -183,6 +570,10 @@ class RenderTools(QObject):
         self.toolbar.setAllowedAreas(Qt.ToolBarArea.AllToolBarAreas)
         self.render=QAction("실사화",self)
         self.settings_action=QAction("설정",self)
+        self.history_action=QAction("결과 기록",self)
+        self.history_action.setToolTip("이전 실사화 결과를 전송 없이 다시 엽니다.")
+        self.history_action.triggered.connect(self.open_history)
+
         self.render.triggered.connect(self.start)
         self.settings_action.triggered.connect(self.configure)
         self.settings_action.setToolTip("실사화 설정")
@@ -194,14 +585,18 @@ class RenderTools(QObject):
             text=button.fontMetrics().horizontalAdvance(a.text())
             button.setFixedSize(max(text+10,66 if a is self.render else 34),
                                 max(button.fontMetrics().height()+4,22))
+        self.toolbar.addAction(self.history_action)
+        self.toolbar.widgetForAction(self.history_action).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         window.addToolBar(Qt.ToolBarArea.TopToolBarArea,self.toolbar)
         self.t=QTimer(self);self.t.setInterval(4000);self.t.timeout.connect(self.refresh);self.t.start()
         self.refresh()
 
     def refresh(self):
         cli=runner.find_cli()
-        self.render.setEnabled(cli is not None and self.dialog is None)
-        self.render.setToolTip("현재 화면을 Codex로 실사화" if cli else "Codex CLI를 찾지 못했습니다.")
+        self.render.setEnabled(cli is not None)
+        self.render.setToolTip("실사화 결과 창을 엽니다. 작업은 창 안에서 시작합니다." if cli else "Codex CLI를 찾지 못했습니다.")
+        if self.dialog is not None:
+            self.dialog.set_start_available(cli is not None)
         return cli is not None
 
     def configure(self):
@@ -212,8 +607,31 @@ class RenderTools(QObject):
             except OSError as err:
                 QMessageBox.warning(self.window,"실사화 설정",str(err))
 
+    def history_roots(self):
+        documents=Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
+        return (documents/"DASketch 실사화",)
+
+    def _open_workspace(self,*,select_latest):
+        if self.dialog is not None:
+            self.dialog.show();self.dialog.raise_();self.dialog.activateWindow()
+            return
+        self.dialog=ResultWindow(self.window,None,None,None,None,read_settings(self.settings),
+            history_roots=self.history_roots(),history_settings=self.settings,on_start=self._start_job,on_partial=self._start_partial_job)
+        self.dialog.ended.connect(self.clear)
+        self.dialog.show()
+        self.refresh()
+        if select_latest:
+            self.dialog.select_latest()
+
     def start(self):
-        if self.dialog is not None or not self.refresh():
+        if self.refresh():
+            self._open_workspace(select_latest=False)
+
+    def open_history(self):
+        self._open_workspace(select_latest=True)
+
+    def _start_job(self):
+        if self.dialog is None or self.dialog.running or self.dialog._save_thread is not None or not self.refresh():
             return
         st=read_settings(self.settings)
         if st["Effort"] not in offered(st["Model"],local_levels()):
@@ -243,14 +661,46 @@ class RenderTools(QObject):
                 raise ValueError("현재 이미지가 28MB를 넘습니다. 이미지 크기를 낮춰 주세요.")
             work=Path(tempfile.mkdtemp(prefix="DASketch-Codex-"))
             temp_source=work/"source.png";shutil.copyfile(source,temp_source)
-            self.dialog=ResultWindow(self.window,img,temp_source,work,target,st)
-            self.dialog.ended.connect(self.clear)
-            self.dialog.show()
+            self.dialog.launch_job(img,temp_source,work,target,st)
             self.refresh()
         except (OSError,ValueError,RuntimeError) as err:
             if work is not None:
                 shutil.rmtree(work,ignore_errors=True)
             QMessageBox.warning(self.window,"실사화",str(err))
+
+    def _start_partial_job(self,base,region,prompt):
+        d=self.dialog
+        if d is None or d.running or d._save_thread is not None or d.result is not base or not self.refresh():
+            return
+        st=read_settings(self.settings)
+        if st["Effort"] not in offered(st["Model"],local_levels()):
+            QMessageBox.warning(d,"부분 수정","현재 모델의 추론 수준을 확인하지 못했습니다.")
+            return
+        if QMessageBox.question(d,"Codex 부분 수정 전송 확인",
+            "선택한 사각형의 이미지와 아래 수정 지시만 Codex로 전송합니다. 원본은 바뀌지 않습니다.\n\n"+prompt,
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
+            return
+        work=target=None
+        try:
+            frame,rect=prepare_patch(base,region)
+            st.update(Prompt=prompt,Partial=rect.getRect())
+            documents=Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
+            output=documents/"DASketch 실사화"
+            output.mkdir(parents=True,exist_ok=True)
+            target=Path(tempfile.mkdtemp(prefix="DASketch-부분-",dir=output))
+            save_png(base,target/"원본.png")
+            work=Path(tempfile.mkdtemp(prefix="DASketch-Partial-"))
+            source=work/"source.png"
+            save_png(frame,source)
+            d.launch_partial(base,source,work,target,st,region,rect,frame.width())
+        except (OSError,ValueError,RuntimeError,MemoryError) as error:
+            for folder,name in ((target,"원본.png"),(work,"source.png")):
+                if folder is not None:
+                    try:
+                        (folder/name).unlink(missing_ok=True);folder.rmdir()
+                    except OSError:pass
+            QMessageBox.warning(d,"부분 수정",str(error))
 
     def clear(self):
         d,self.dialog=self.dialog,None
