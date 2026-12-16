@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QFormLayout, QGridLayout, QGroupBox, QLabel, QMessageBox, QPlainTextEdit,
     QSlider, QToolButton, QVBoxLayout)
 
-from core.dasketch_render_prompt import DEFAULT_PHOTOREAL_PROMPT, PHOTOREAL_PROMPT_VERSION
+from core.dasketch_render_prompt import (COMPLETION_PHOTO_PROMPT, COMPLETION_PRESET, STANDARD_PRESET,
+    DEFAULT_PHOTOREAL_PROMPT, PHOTOREAL_PROMPT_VERSION)
 
 WIDTHS = (1024, 1600, 2048, 3072, 3840)
 MODELS = {"": "Codex 기본 모델", "gpt-6.1-terra": "GPT-6.1 Terra", "gpt-6.2-sol": "GPT-6.2 Sol"}
@@ -16,7 +17,9 @@ EFFORTS = {"": "모델 기본값", "low": "LOW · 낮음", "medium": "MEDIUM · 
            "xhigh": "XHIGH · 아주 높음", "max": "MAX · 최대", "ultra": "ULTRA · 최고"}
 LOCKS = {"Materials": "재질·색상·텍스처", "Structure": "원본 구조", "Camera": "카메라 구도",
          "Walls": "벽체·천장 구조", "Openings": "창호 위치·크기", "Furniture": "가구 배치"}
+PRESETS = {COMPLETION_PRESET: "재질 보존형 준공사진", STANDARD_PRESET: "기존 실사화"}
 DEFAULTS = dict(Width=1600, SizeResult=False, Model="", Effort="", Strength=80, Prompt="",
+                Preset=COMPLETION_PRESET, AddPeople=False, AddProps=False,
                 **dict.fromkeys(LOCKS, True))
 
 def local_levels():
@@ -56,6 +59,12 @@ def read_settings(store):
         result["Prompt"] = ""
     if len(result["Prompt"]) > 4000:
         result["Prompt"] = result["Prompt"][:4000]
+    if "Preset" not in data and data:
+        result["Preset"] = STANDARD_PRESET
+    elif result["Preset"] not in PRESETS:
+        result["Preset"] = COMPLETION_PRESET
+    if result["Preset"] == COMPLETION_PRESET:
+        result.update(Strength=100, **dict.fromkeys(LOCKS, True))
     return result
 
 def store_settings(store, settings):
@@ -73,7 +82,11 @@ def confirm_text(settings):
     locks = ", ".join(label for k,label in LOCKS.items() if settings[k]) or "선택 없음"
     output = f"가로 {settings['Width']:,} px로 저장" if settings["SizeResult"] else "생성된 크기 그대로 저장"
     prompt = "기본 프롬프트와 입력한 추가 요청을 함께 보냅니다." if settings["Prompt"].strip() else "기본 프롬프트만 보냅니다 (추가 요청 없음)."
+    people = "켜짐" if settings.get("AddPeople") else "꺼짐"
+    props = "켜짐" if settings.get("AddProps") else "꺼짐"
+    preset = PRESETS.get(settings.get("Preset"), PRESETS[COMPLETION_PRESET])
     return (f"현재 화면 PNG 한 장을 기존 ChatGPT 계정의 Codex 이미지 도구에 보냅니다.\n"
+            f"프리셋: {preset} / 인물 추가: {people} / 소품 추가: {props}\n"
             f"전송: 가로 {settings['Width']:,} px / 결과: {output}\n"
             f"추론: {MODELS[settings['Model']]} / {EFFORTS[settings['Effort']]}\n"
             f"유지 지시: {locks}\n{prompt}\n\n실사화를 시작할까요?")
@@ -83,7 +96,7 @@ class RenderSettingsDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("daimageRenderSettingsDialog")
         self.setWindowTitle("실사화 설정 · DAImage Studio")
-        self.resize(620, 595)
+        self.resize(635, 685)
         self.catalog, self.saved = catalog, None
         layout = QVBoxLayout(self)
         note = QLabel("다음 실사화부터 적용됩니다. 기존 모델과 DAImage Studio 설정은 변경하지 않습니다.")
@@ -91,6 +104,27 @@ class RenderSettingsDialog(QDialog):
         layout.addWidget(note)
         form = QFormLayout()
         layout.addLayout(form)
+        self.preset = QComboBox()
+        self.preset.setObjectName("photorealPreset")
+        for key, label in PRESETS.items():
+            self.preset.addItem(label, key)
+        preset = settings.get("Preset", COMPLETION_PRESET)
+        self.preset.setCurrentIndex(max(0, self.preset.findData(preset)))
+        form.addRow("실사화 프리셋", self.preset)
+        self.people = QCheckBox("인물 추가 허용")
+        self.people.setObjectName("photorealAddPeople")
+        self.people.setChecked(settings.get("AddPeople", False))
+        form.addRow("인물 배치", self.people)
+        self.props = QCheckBox("소품 추가 허용")
+        self.props.setObjectName("photorealAddProps")
+        self.props.setChecked(settings.get("AddProps", False))
+        form.addRow("소품 배치", self.props)
+        self.staging_hint = QLabel()
+        self.staging_hint.setWordWrap(True)
+        form.addRow(self.staging_hint)
+        self.people.toggled.connect(self.update_staging)
+        self.props.toggled.connect(self.update_staging)
+        self.update_staging()
         self.width_choice = QComboBox()
         for px in WIDTHS:
             self.width_choice.addItem(f"{px:,} px", px)
@@ -159,6 +193,28 @@ class RenderSettingsDialog(QDialog):
         self.buttons.accepted.connect(self.save)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
+        self.preset.currentIndexChanged.connect(self.update_preset)
+        self.update_preset()
+
+    def update_preset(self, *_):
+        completion = self.preset.currentData() == COMPLETION_PRESET
+        for box in self.locks.values():
+            if completion:
+                box.setChecked(True)
+            box.setEnabled(not completion)
+        if completion:
+            self.strength.setValue(100)
+        self.strength.setEnabled(not completion)
+        self.default_prompt_view.setPlainText(COMPLETION_PHOTO_PROMPT if completion else DEFAULT_PHOTOREAL_PROMPT)
+        title = "준공사진" if completion else f"실사화 v{PHOTOREAL_PROMPT_VERSION}"
+        self.default_prompt_button.setText(f"기본 프롬프트 보기 · {title}")
+
+    def update_staging(self, *_):
+        if not self.people.isChecked() and not self.props.isChecked():
+            text = "원본 인물·소품은 그대로 두고 새로 추가하지 않습니다."
+        else:
+            text = "켜진 항목만 추가합니다. 위치·수량이나 종류는 아래 추가 프롬프트에 적을 수 있습니다."
+        self.staging_hint.setText(text)
 
     def refresh_effort(self, previous):
         self.effort.clear()
@@ -179,7 +235,11 @@ class RenderSettingsDialog(QDialog):
         self.resize_result.setChecked(False)
         self.model.setCurrentIndex(0)
         self.refresh_effort("")
+        self.preset.setCurrentIndex(self.preset.findData(DEFAULTS["Preset"]))
+        self.people.setChecked(False)
+        self.props.setChecked(False)
         self.strength.setValue(DEFAULTS["Strength"])
+        self.update_preset()
         for box in self.locks.values():
             box.setChecked(True)
         self.prompt.clear()
@@ -197,5 +257,6 @@ class RenderSettingsDialog(QDialog):
             return
         self.saved = dict(Width=self.width_choice.currentData(), SizeResult=self.resize_result.isChecked(),
                           Model=self.model.currentData(), Effort=effort, Strength=self.strength.value(), Prompt=body,
+                          Preset=self.preset.currentData(), AddPeople=self.people.isChecked(), AddProps=self.props.isChecked(),
                           **{k:b.isChecked() for k,b in self.locks.items()})
         self.accept()

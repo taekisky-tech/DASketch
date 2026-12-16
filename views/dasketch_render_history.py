@@ -173,6 +173,23 @@ class ZoomImageView(QGraphicsView):
         self._box=self.canvas.addRect(QRectF(),pen)
         self._box.setZValue(1)
         self._box.hide()
+    def set_marked_rectangles(self, choices, active_color):
+        from PySide6.QtGui import QColor,QBrush
+        pen=QPen(QColor(active_color));pen.setCosmetic(True);pen.setWidth(2)
+        self._box.setPen(pen)
+        self._box.hide()
+        for item in getattr(self,"_marked_items",()):
+            self.canvas.removeItem(item)
+        self._marked_items=[]
+        if not self.selecting:
+            return
+        for color,rect in choices:
+            edge=QPen(QColor(color));edge.setCosmetic(True);edge.setWidth(3)
+            shade=QColor(color);shade.setAlpha(54)
+            item=self.canvas.addRect(QRectF(rect),edge,QBrush(shade))
+            item.setZValue(1)
+            self._marked_items.append(item)
+
     def set_selection(self, enabled):
         self.selecting=enabled
         self._anchor=None

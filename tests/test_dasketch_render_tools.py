@@ -11,7 +11,7 @@ from views.dasketch_render_tools import RenderTools
 from views.dasketch_render_settings import DEFAULTS
 
 def test_preservation_precedes_visual_guidance():
-    settings=dict(DEFAULTS, Furniture=False, Prompt="빛을 부드럽게")
+    settings=dict(DEFAULTS, Preset="standard", Furniture=False, Prompt="빛을 부드럽게")
     text=runner.build_prompt(settings)
     assert "grout spacing" in text and "original furniture" not in text
     assert "빛을 부드럽게" in text
@@ -36,7 +36,8 @@ def test_no_codex_disables_only_render(monkeypatch):
     panel=RenderTools(w)
     assert not panel.render.isEnabled()
     assert panel.settings_action.isEnabled() and panel.toolbar.isMovable()
-    assert panel.toolbar.actions()==[panel.render,panel.settings_action]
+    assert panel.history_action.isEnabled()
+    assert panel.toolbar.actions()==[panel.render,panel.settings_action,panel.history_action]
     panel.t.stop()
     w.deleteLater()
     q.processEvents()

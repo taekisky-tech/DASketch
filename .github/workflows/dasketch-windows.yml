@@ -34,7 +34,7 @@ jobs:
           tests/test_pushpull_subtractive.py tests/test_dwg_bridge.py tests/test_dxf_import.py
           tests/test_openskp_compat.py tests/test_about_copy_info.py tests/test_pushpull_through_notch.py
           tests/test_windows_recent.py tests/test_vcb_units.py tests/test_autosave.py
-          tests/test_tls_bundle.py tests/test_dasketch_area_stretch.py
+          tests/test_tls_bundle.py tests/test_dasketch_area_stretch.py tests/test_dasketch_render_default_prompt.py tests/test_dasketch_partial_patch.py tests/test_dasketch_completion_and_marks.py tests/test_dasketch_render_tools.py
 
   installer:
     if: github.event_name == 'workflow_dispatch' && inputs.build_installer

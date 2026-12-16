@@ -4,6 +4,13 @@ All notable changes to IngeTrazo are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com); versions
 follow [SemVer](https://semver.org).
 
+## [1.2.8]
+
+- 재질 보존형 준공사진 프리셋을 추가했습니다. 인물과 소품 추가는 각각 선택하고 기본값은 꺼짐입니다.
+- 실사화 결과에서 색상별로 영역을 표시하고 추가할 내용을 입력할 수 있습니다. 표시 밖은 보존하고 수정본은 별도 저장합니다.
+- 종료 및 작업 화면 표시 이름을 DASketch로 정리했습니다. 원본 프로젝트 출처와 기여자 표시는 유지합니다.
+- 기존 실사화 설정과 이전 결과 기록은 유지합니다.
+
 ## [1.2.7]
 
 - 수정 도구막대에 영역 늘리기를 추가했습니다. 두 모서리로 사각 영역을 지정한 다음, 이동 기준점을 스냅하고 거리 입력 또는 축 방향 클릭으로 적용합니다.

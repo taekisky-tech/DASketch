@@ -22,6 +22,7 @@ import json
 from pathlib import Path
 
 from core.paths import app_root
+from core.version import APP_NAME
 
 _I18N_DIR = app_root() / "i18n"
 
@@ -138,13 +139,23 @@ _reverse: dict[str, str] | None = None
 _reverse_of: dict | None = None
 
 
+def _display_brand(source: str, translated: str) -> str:
+    # These names refer to the actual upstream project, not this application.
+    upstream = ("Based on IngeTrazo", "IngeTrazo maintainer",
+                "And thanks to everyone who tries IngeTrazo",
+                "IngeTrazo Tutorials")
+    if any(term in source for term in upstream) or "https://" in source:
+        return translated
+    return translated.replace("IngeTrazo", APP_NAME)
+
+
 def source_of(text: str) -> str:
     """The English source of a string ``tr`` produced — for a key that
     must not change with the language (a remembered keyboard shortcut).
     Text that is not a translation comes back as it is."""
     global _reverse, _reverse_of
     if _reverse_of is not _catalog:
-        _reverse = {v: k for k, v in _catalog.items()}
+        _reverse = {_display_brand(k, v): k for k, v in _catalog.items()}
         _reverse_of = _catalog
     return _reverse.get(text, text)
 
@@ -155,10 +166,10 @@ def tr(text: str, /, **kwargs) -> str:
     ``.format`` runs only when keyword arguments are given, so source strings
     that contain literal braces are safe when called without kwargs.
     """
-    out = _catalog.get(text, text)
+    out = _display_brand(text, _catalog.get(text, text))
     if kwargs:
         try:
             out = out.format(**kwargs)
         except (KeyError, IndexError, ValueError):
-            out = text.format(**kwargs)
+            out = _display_brand(text, text).format(**kwargs)
     return out

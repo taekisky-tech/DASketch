@@ -230,7 +230,7 @@ class _CatalogTask(QRunnable):
 class ExtensionManagerDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(tr("Manage extensions") + " — IngeTrazo")
+        self.setWindowTitle(tr("Manage extensions") + " — " + tr("IngeTrazo"))
         self.resize(1400, 860)
         self.setMinimumSize(1000, 650)
         self.setStyleSheet(

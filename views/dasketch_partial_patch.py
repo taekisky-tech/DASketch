@@ -2,6 +2,7 @@
 """Image-space patch preparation and exact bounded compositing."""
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QImage, QPainter
+from math import ceil, floor
 
 def prepare_patch(base, region):
     if region.width()<12 or region.height()<12 or not base.rect().contains(region):
@@ -35,7 +36,37 @@ def prepare_patch(base, region):
         painter.end()
     return frame,QRect(x,y,w,h)
 
-def composite_patch(base, generated, region, stored_rect, side):
+def prepare_marked_patch(base, marks):
+    """Prepare a single image with pixel-coordinate instructions for disjoint marks."""
+    if not 1 <= len(marks) <= 4:
+        raise ValueError("색상 영역을 1~4개 지정하세요.")
+    regions=[]
+    slots=[]
+    for label, rect, note in marks:
+        if not isinstance(note,str) or not note.strip() or len(note.encode("utf-16-le"))//2 > 700:
+            raise ValueError("색상마다 추가할 내용을 1~700자로 입력하세요.")
+        if rect.width()<12 or rect.height()<12 or not base.rect().contains(rect):
+            raise ValueError("이미지 안에서 각 영역의 폭과 높이를 12픽셀 이상으로 표시하세요.")
+        if any(rect.intersects(other) for other in regions):
+            raise ValueError("서로 다른 색상 영역이 겹치지 않도록 다시 표시하세요.")
+        regions.append(QRect(rect));slots.append((label,note.strip()))
+    union=QRect(regions[0])
+    for rect in regions[1:]:
+        union=union.united(rect)
+    frame, inner=prepare_patch(base,union)
+    sx,sy=inner.width()/union.width(),inner.height()/union.height()
+    mapped=[]
+    for rect,(label,note) in zip(regions,slots):
+        x,y=rect.x()-union.x(),rect.y()-union.y()
+        left,top=floor(x*sx),floor(y*sy)
+        width,height=ceil((x+rect.width())*sx)-left,ceil((y+rect.height())*sy)-top
+        if min(width,height)<8:
+            raise ValueError("표시 영역이 너무 작습니다. 영역을 크게 하거나 더 가까운 영역끼리 수정하세요.")
+        mapped.append((label,(inner.x()+left,inner.y()+top,width,height),note))
+    return frame, union, inner, tuple(regions), tuple(mapped)
+
+
+def composite_patch(base, generated, region, stored_rect, side, masks=None):
     if abs(generated.width()/generated.height()-1)>.035:
         raise ValueError("부분 결과가 정사각형이 아니어서 합성하지 않았습니다. 선택 범위를 조정해 다시 시도하세요.")
     framed=generated.scaled(side,side,Qt.AspectRatioMode.IgnoreAspectRatio,Qt.TransformationMode.SmoothTransformation)
@@ -48,7 +79,14 @@ def composite_patch(base, generated, region, stored_rect, side):
     painter=QPainter(out)
     try:
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        painter.drawImage(region.topLeft(),patch)
+        if masks is None:
+            painter.drawImage(region.topLeft(),patch)
+        else:
+            for rect in masks:
+                if not region.contains(rect) or rect.isEmpty():
+                    raise ValueError("선택 영역을 벗어난 합성은 적용하지 않았습니다.")
+                local=rect.translated(-region.x(),-region.y())
+                painter.drawImage(rect,patch,local)
     finally:
         painter.end()
     return out

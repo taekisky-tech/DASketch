@@ -32,7 +32,7 @@ def test_existing_custom_prompt_and_locks_are_preserved(tmp_path):
 
 def test_settings_exposes_default_without_replacing_custom_text():
     app = QApplication.instance() or QApplication([])
-    st = dict(read_settings(QSettings()), Prompt="기존 한글 프롬프트")
+    st = dict(read_settings(QSettings()), Preset="standard", Prompt="기존 한글 프롬프트")
     d = RenderSettingsDialog(None, st, {})
     assert d.default_prompt_view.toPlainText() == DEFAULT_PHOTOREAL_PROMPT
     assert d.default_prompt_view.isHidden()

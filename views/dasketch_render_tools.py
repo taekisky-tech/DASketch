@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import json
 import shutil
 import tempfile
@@ -11,7 +12,7 @@ from threading import Event
 from PySide6.QtCore import QObject,QThread,QSettings,QStandardPaths,Qt,QTimer,Signal,Slot,QSize,QUrl,QRect
 from PySide6.QtGui import QAction,QImage,QImageReader,QPixmap,QDesktopServices
 from PySide6.QtWidgets import (QApplication,QDialog,QFileDialog,QHBoxLayout,QLabel,QLineEdit,
-    QMessageBox,QPushButton,QToolBar,QVBoxLayout)
+    QMessageBox,QPushButton,QToolBar,QVBoxLayout,QPlainTextEdit,QWidget)
 
 from core import dasketch_render_runner as runner
 from views.dasketch_render_settings import (RenderSettingsDialog,confirm_text,local_levels,offered,
@@ -19,7 +20,13 @@ from views.dasketch_render_settings import (RenderSettingsDialog,confirm_text,lo
 from views.dasketch_image_adjust import ImageAdjustPanel,process,allowed_scale
 from views.dasketch_render_history import HistoryPanel,ZoomImageView,read_image
 
-from views.dasketch_partial_patch import prepare_patch,composite_patch
+from views.dasketch_partial_patch import prepare_patch,composite_patch,prepare_marked_patch
+
+MARKS={"빨강":"#f25f62","파랑":"#518ef5","초록":"#43bf83","노랑":"#f6c448"}
+
+class MarkNote(QPlainTextEdit):
+    text=QPlainTextEdit.toPlainText
+    setText=QPlainTextEdit.setPlainText
 
 def is_windows():
     import sys
@@ -80,7 +87,7 @@ class EditSaveWorker(QObject):
 class ResultWindow(QDialog):
     ended=Signal()
     def __init__(self, owner, original, source, working, target, settings, *, demo_image=None,
-                 history_roots=(), history_settings=None, on_start=None, on_partial=None):
+                 history_roots=(), history_settings=None, on_start=None, on_partial=None, on_marked=None):
         super().__init__(owner)
         self.setWindowTitle("DASketch 실사화 결과")
         self.resize(1250,740)
@@ -94,6 +101,11 @@ class ResultWindow(QDialog):
         self._start_callback=on_start
         self._can_start=False
         self._partial_callback=on_partial
+        self._marked_callback=on_marked
+        self._mark_color="빨강"
+        self._marks={}
+        self._mark_notes={}
+        self._loading_mark_note=False
         self._partial_target=None
         self._controls_busy=False
         self.close_after=False
@@ -142,25 +154,57 @@ class ResultWindow(QDialog):
         self.history=HistoryPanel(history_roots,self)
         self.history.chosen.connect(self._load_history)
         self.history.delete_requested.connect(self._delete_history)
-        contents.addWidget(self.history,0)
+        self.left_column=QWidget()
+        left=QVBoxLayout(self.left_column)
+        left.setContentsMargins(0,0,0,0)
+        self.mark_panel=QWidget()
+        self.mark_panel.setMaximumWidth(270)
+        panel=QVBoxLayout(self.mark_panel)
+        panel.setContentsMargins(0,0,0,0)
+        self.mark_title=QLabel("선택 영역에 추가할 내용")
+        self.mark_count=QLabel()
+        self.mark_count.setWordWrap(True)
+        self.partial_prompt=MarkNote()
+        self.partial_prompt.setObjectName("markedRegionPrompt")
+        self.partial_prompt.setAccessibleName("색상별 수정 내용")
+        self.partial_prompt.setPlaceholderText("예: 빨강으로 표시한 소파에 앉은 인물 한 명 추가")
+        self.partial_prompt.setMinimumHeight(95)
+        self.partial_prompt.setMaximumHeight(155)
+        self.partial_prompt.textChanged.connect(self._note_changed)
+        for widget in (self.mark_title,self.partial_prompt,self.mark_count):
+            panel.addWidget(widget)
+        self.mark_panel.hide()
+        left.addWidget(self.mark_panel)
+        left.addWidget(self.history,1)
+        contents.addWidget(self.left_column,0)
         contents.addWidget(self.preview,1)
         self.adjustments=ImageAdjustPanel(self)
         contents.addWidget(self.adjustments,0)
-        box.addLayout(contents,1)
         controls=QHBoxLayout()
-        self.partial_toggle=QPushButton("부분 수정 영역 선택")
+        controls.addStretch(1)
+        self.partial_toggle=QPushButton("영역 표시")
+        self.partial_toggle.setObjectName("markedRegionToggle")
         self.partial_toggle.setCheckable(True)
         self.partial_toggle.toggled.connect(self._select_region)
-        self.partial_prompt=QLineEdit()
-        self.partial_prompt.setPlaceholderText("예: 선택한 쿠션의 색상만 짙은 청록색으로 바꾸기")
-        self.partial_prompt.setMaxLength(2000)
-        self.partial_prompt.textChanged.connect(self._update_partial)
-        self.partial_button=QPushButton("부분 렌더링")
+        controls.addWidget(self.partial_toggle)
+        self.mark_buttons={}
+        for label,color in MARKS.items():
+            button=QPushButton(label)
+            button.setAccessibleName(f"{label} 영역 선택")
+            button.setObjectName(f"markedColor{label}")
+            button.clicked.connect(lambda _checked=False,key=label:self._choose_mark(key))
+            self.mark_buttons[label]=button
+            controls.addWidget(button)
+        self.mark_clear=QPushButton("이 색 지우기")
+        self.mark_clear.clicked.connect(self._clear_current_mark)
+        controls.addWidget(self.mark_clear)
+        self.partial_button=QPushButton("표시 영역 적용")
+        self.partial_button.setObjectName("applyMarkedRegions")
         self.partial_button.clicked.connect(self._start_partial)
-        self.preview.region_changed.connect(self._update_partial)
-        for control in (self.partial_toggle,self.partial_prompt,self.partial_button):
-            controls.addWidget(control,1 if control is self.partial_prompt else 0)
+        controls.addWidget(self.partial_button)
         box.addLayout(controls)
+        box.addLayout(contents,1)
+        self.preview.region_changed.connect(self._region_marked)
         self._update_partial()
         self.adjustments.save.clicked.connect(self._save_copy)
         self.adjustments.folder.clicked.connect(self._open_result_folder)
@@ -196,21 +240,67 @@ class ResultWindow(QDialog):
         self._update_partial()
         self.begin_button.setToolTip("현재 모델 화면을 Codex로 실사화" if available else "Codex CLI를 찾지 못했습니다.")
 
+    def _choose_mark(self, color):
+        self._mark_color=color
+        self._loading_mark_note=True
+        try:
+            self.partial_prompt.setPlainText(self._mark_notes.get(color,""))
+        finally:
+            self._loading_mark_note=False
+        if self.partial_toggle.isChecked():
+            self.preview.set_selection(True)
+        self._update_partial()
+
+    def _note_changed(self):
+        if not self._loading_mark_note:
+            self._mark_notes[self._mark_color]=self.partial_prompt.toPlainText()
+        self._update_partial()
+
+    def _region_marked(self, rect):
+        if rect.width()>=12 and rect.height()>=12:
+            self._marks[self._mark_color]=QRect(rect)
+        self._update_partial()
+
+    def _clear_current_mark(self):
+        self._marks.pop(self._mark_color,None)
+        self._mark_notes.pop(self._mark_color,None)
+        self._choose_mark(self._mark_color)
+
+    def _clear_marks(self):
+        self._marks.clear()
+        self._mark_notes.clear()
+        self._choose_mark("빨강")
+
     def _update_partial(self,*args):
-        free=self._partial_callback is not None and self._can_start and self.result is not None and not self.running and self._save_thread is None
+        free=(self._marked_callback is not None or self._partial_callback is not None) and self._can_start and self.result is not None and not self.running and self._save_thread is None
         self.partial_toggle.setEnabled(bool(free))
-        self.partial_toggle.setToolTip("보정 전 결과에서 수정 영역을 드래그합니다." if self._can_start else "Codex CLI를 찾지 못했습니다.")
+        self.partial_toggle.setToolTip("보정 전 결과에서 색상을 고른 후 영역을 드래그합니다." if self._can_start else "Codex CLI를 찾지 못했습니다.")
         selecting=self.partial_toggle.isChecked()
+        self.mark_panel.setVisible(selecting)
+        self.mark_title.setText(f"{self._mark_color} 영역 · 추가할 내용")
         self.partial_prompt.setEnabled(bool(free and selecting))
-        rect=self.preview.region
-        self.partial_button.setEnabled(bool(free and selecting and rect.width()>=12 and rect.height()>=12 and self.partial_prompt.text().strip()))
+        for label,button in self.mark_buttons.items():
+            button.setEnabled(bool(free and selecting))
+            button.setStyleSheet(f"border: 2px solid {MARKS[label]}; padding: 4px;" if label==self._mark_color else "")
+            button.setText(("● " if label in self._marks else "")+label)
+        self.mark_clear.setEnabled(bool(free and selecting and (self._mark_color in self._marks or self._mark_notes.get(self._mark_color))))
+        text=self.partial_prompt.toPlainText().strip()
+        size=len(text.encode("utf-16-le"))//2
+        waiting=[key for key in MARKS if key in self._marks and not 1<=len(self._mark_notes.get(key,"").strip().encode("utf-16-le"))//2<=700]
+        rects=list(self._marks.values())
+        overlap=any(a.intersects(b) for i,a in enumerate(rects) for b in rects[i+1:])
+        suffix=" · 영역이 겹칩니다" if overlap else (" · 내용 필요: "+", ".join(waiting) if waiting else "")
+        self.mark_count.setText(f"표시 {len(rects)}개 · 현재 글자 {size}/700"+suffix)
+        self.preview.set_marked_rectangles(((MARKS[k],v) for k,v in self._marks.items()),MARKS[self._mark_color])
+        self.partial_button.setEnabled(bool(free and selecting and rects and not waiting and not overlap
+                                            and (self._marked_callback is not None or len(rects)==1)))
 
     def _select_region(self,enabled):
         self._preview_timer.stop()
         self.preview.set_selection(enabled)
         if enabled:
             self._show(self.result)
-            self.status.setText("보정 전 이미지에서 수정할 사각형을 드래그하고 아래에 수정 내용을 입력하세요.")
+            self.status.setText("상단에서 색을 고르고 이미지에 사각형을 그은 뒤, 왼쪽에 그 위치에 추가할 내용을 입력하세요.")
         elif not self._controls_busy:
             self._show_adjusted()
         ready=self.result is not None and not enabled and not self.running
@@ -220,8 +310,14 @@ class ResultWindow(QDialog):
         self._update_partial()
 
     def _start_partial(self):
-        if self.partial_button.isEnabled():
-            self._partial_callback(self.result,QRect(self.preview.region),self.partial_prompt.text().strip())
+        if not self.partial_button.isEnabled():
+            return
+        marks=tuple((k,QRect(self._marks[k]),self._mark_notes[k].strip()) for k in MARKS if k in self._marks)
+        if self._marked_callback is not None:
+            self._marked_callback(self.result,marks)
+        else:
+            _,rect,note=marks[0]
+            self._partial_callback(self.result,rect,note)
 
     def _delete_history(self,entry):
         if self.running or self._save_thread is not None:
@@ -248,6 +344,7 @@ class ResultWindow(QDialog):
             self._active_result_path=None
             self.result=self.original=self.shown=self.saved_folder=self._preview_source=None
             self.partial_toggle.setChecked(False)
+            self._clear_marks()
             self.preview.set_image(None)
             self.adjustments.reset();self.adjustments.setEnabled(False)
             for button in (self.show_original,self.show_raw,self.show_result,self.save):
@@ -263,6 +360,7 @@ class ResultWindow(QDialog):
     def launch_job(self,original,source,working,target,settings):
         self._persist_adjustment()
         self.partial_toggle.setChecked(False)
+        self._clear_marks()
         self._loading_history=True
         try:
             self._preview_timer.stop()
@@ -285,7 +383,7 @@ class ResultWindow(QDialog):
             self._loading_history=False
         self._start_worker(source,working,settings)
 
-    def launch_partial(self, base, source, working, target, settings, region, stored_rect, side):
+    def launch_partial(self, base, source, working, target, settings, region, stored_rect, side, masks=None):
         self._persist_adjustment()
         self._controls_busy=True
         self._partial_target=target
@@ -298,7 +396,8 @@ class ResultWindow(QDialog):
         self.close_button.setText("취소")
         self.set_start_available(self._can_start)
         self.status.setText("선택 영역만 Codex 부분 렌더링 중…")
-        self._start_worker(source,working,settings,(base,region,stored_rect,side))
+        args=(base,region,stored_rect,side)
+        self._start_worker(source,working,settings,args if masks is None else (*args,masks))
 
     def _start_worker(self,source,working,settings,partial=None):
         self.thread=QThread(self)
@@ -352,6 +451,7 @@ class ResultWindow(QDialog):
             self.status.setText(str(e) or "이 이미지를 열 수 없습니다.")
             return
         self.partial_toggle.setChecked(False)
+        self._clear_marks()
         self._preview_timer.stop()
         self._persist_adjustment()
         self._loading_history=True
@@ -430,7 +530,7 @@ class ResultWindow(QDialog):
                 self._preview_source=None
                 self.adjustments.reset()
                 self.adjustments.set_image(img)
-                self.partial_prompt.clear()
+                self._clear_marks()
                 self.history.refresh(self._active_result_path)
                 self._show(img)
                 self.status.setText("부분 수정 완료 · 사각형 밖은 그대로 유지됐으며, 새 결과를 저장했습니다.")
@@ -616,7 +716,7 @@ class RenderTools(QObject):
             self.dialog.show();self.dialog.raise_();self.dialog.activateWindow()
             return
         self.dialog=ResultWindow(self.window,None,None,None,None,read_settings(self.settings),
-            history_roots=self.history_roots(),history_settings=self.settings,on_start=self._start_job,on_partial=self._start_partial_job)
+            history_roots=self.history_roots(),history_settings=self.settings,on_start=self._start_job,on_partial=self._start_partial_job,on_marked=self._start_marked_job)
         self.dialog.ended.connect(self.clear)
         self.dialog.show()
         self.refresh()
@@ -651,8 +751,7 @@ class RenderTools(QObject):
                 QApplication.restoreOverrideCursor()
             if img is None or img.isNull() or img.width()*img.height()>40_000_000:
                 raise ValueError("현재 화면을 저장하지 못했습니다. 이미지 크기를 낮춰 주세요.")
-            documents=Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
-            output=documents/"DASketch 실사화"
+            output=self.history_roots()[0]
             output.mkdir(parents=True,exist_ok=True)
             target=Path(tempfile.mkdtemp(prefix="DASketch-",dir=output))
             source=target/"원본.png"
@@ -667,6 +766,45 @@ class RenderTools(QObject):
             if work is not None:
                 shutil.rmtree(work,ignore_errors=True)
             QMessageBox.warning(self.window,"실사화",str(err))
+
+    def _start_marked_job(self,base,marks):
+        d=self.dialog
+        if d is None or d.running or d._save_thread is not None or d.result is not base or not self.refresh():
+            return
+        st=read_settings(self.settings)
+        if st["Effort"] not in offered(st["Model"],local_levels()):
+            QMessageBox.warning(d,"표시 영역 수정","현재 모델의 추론 수준을 확인하지 못했습니다.")
+            return
+        try:
+            frame,region,inner,masks,mapped=prepare_marked_patch(base,marks)
+        except (ValueError,RuntimeError,MemoryError) as error:
+            QMessageBox.warning(d,"표시 영역 수정",str(error))
+            return
+        summary="\n".join(f"{label}: {note}" for label,_,note in marks)
+        if QMessageBox.question(d,"Codex 표시 영역 전송 확인",
+            "표시한 영역을 묶은 이미지 한 장과 아래 수정 지시를 Codex로 전송합니다. "
+            "영역 사이의 배경도 문맥으로 전송되지만, 표시 영역에만 결과를 합성합니다.\n\n"+summary,
+            QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)!=QMessageBox.StandardButton.Yes:
+            return
+        work=target=None
+        try:
+            st.update(Prompt="",Partial=inner.getRect(),MarkedRegions=mapped)
+            output=self.history_roots()[0]
+            output.mkdir(parents=True,exist_ok=True)
+            target=Path(tempfile.mkdtemp(prefix="DASketch-표시영역-",dir=output))
+            save_png(base,target/"원본.png")
+            work=Path(tempfile.mkdtemp(prefix="DASketch-Marks-"))
+            source=work/"source.png"
+            save_png(frame,source)
+            d.launch_partial(base,source,work,target,st,region,inner,frame.width(),masks)
+        except (OSError,ValueError,RuntimeError,MemoryError) as error:
+            for folder,name in ((target,"원본.png"),(work,"source.png")):
+                if folder is not None:
+                    try:
+                        (folder/name).unlink(missing_ok=True);folder.rmdir()
+                    except OSError:pass
+            QMessageBox.warning(d,"표시 영역 수정",str(error))
 
     def _start_partial_job(self,base,region,prompt):
         d=self.dialog
@@ -685,8 +823,7 @@ class RenderTools(QObject):
         try:
             frame,rect=prepare_patch(base,region)
             st.update(Prompt=prompt,Partial=rect.getRect())
-            documents=Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
-            output=documents/"DASketch 실사화"
+            output=self.history_roots()[0]
             output.mkdir(parents=True,exist_ok=True)
             target=Path(tempfile.mkdtemp(prefix="DASketch-부분-",dir=output))
             save_png(base,target/"원본.png")
