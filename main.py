@@ -941,7 +941,16 @@ def main() -> int:
     # File ▸ New Window starts a second IngeTrazo with --new-window: it must
     # NOT hand over to the running one like a double-click does, or the
     # new window never appears (issue #76).
-    new_window = "--new-window" in sys.argv[1:]
+    new_window = "--new-window" in sys.argv[1:] or "--dastudio-link" in sys.argv[1:]
+    dastudio_path = None
+    if "--dastudio-link" in sys.argv[1:]:
+        i=sys.argv.index("--dastudio-link")
+        if i+1 < len(sys.argv):
+            candidate=Path(sys.argv[i+1])
+            if candidate.is_absolute() and candidate.is_file() and candidate.suffix.lower() in (".dwg",".dxf"):
+                dastudio_path=candidate
+        # Never pass DAStudio argument as an ordinary document.
+        sys.argv=[a for j,a in enumerate(sys.argv) if j not in (i,i+1)]
     args = [a for a in sys.argv[1:]
             if a not in ("--new-window", _native.FLAG)]
     arg = args[0] if args else ""
@@ -1042,7 +1051,10 @@ def main() -> int:
         # association's double-click hands it as argv[1]): an extension may
         # register the opener for its own file type.
         window.load_extensions()
-        if arg:
+        if dastudio_path is not None:
+            launch=getattr(window,"_dastudio_launch",None)
+            if launch: QTimer.singleShot(0,lambda:launch(dastudio_path))
+        if arg and dastudio_path is None:
             doc = Path(arg)
             if doc.exists():
                 _open_document_in(window, doc)
@@ -1057,7 +1069,7 @@ def main() -> int:
         # came up in the middle of it, and the document stayed frozen at
         # 5 % behind it, the view blank, until it was answered.
         from views.workspace_profiles import offer_intro
-        if arg or not offer_intro(window):
+        if dastudio_path is None and (arg or not offer_intro(window)):
             QTimer.singleShot(0, window.offer_units_at_start)
         QTimer.singleShot(4000, window.check_updates_quietly)
 

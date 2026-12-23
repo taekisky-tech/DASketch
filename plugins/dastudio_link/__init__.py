@@ -7,7 +7,8 @@ from PySide6.QtWidgets import QFileDialog,QMessageBox,QToolBar
 from . import bridge
 from .native_bridge import decode_native
 from .wall_union import merge_tagged
-REQUIRED="1.7.0"
+REQUIRED="1.7.1"
+SUPPORTED=("1.7.0","1.7.1")
 def locate_cli():
  import winreg
  candidates=[]
@@ -19,7 +20,7 @@ def locate_cli():
  for directory in candidates:
   try:
    cli=directory/"cadcraft-cli.exe"
-   if directory.is_absolute() and cli.is_file() and (directory/"DAcad.exe").is_file() and (directory/"version.txt").read_text(encoding="utf-8-sig").strip()==REQUIRED:return cli
+   if directory.is_absolute() and cli.is_file() and (directory/"DAcad.exe").is_file() and (directory/"version.txt").read_text(encoding="utf-8-sig").strip()in SUPPORTED:return cli
   except (OSError,UnicodeError):pass
  return None
 def convert_path(window,src,dest,cli):
@@ -51,10 +52,14 @@ def setup(app, get_cli=locate_cli):
  toolbar.show()
  action=QAction("DAcad 3D 변환",window);toolbar.addAction(action)
  refresh=QAction("DAcad 연결 확인",window);toolbar.addAction(refresh)
+ complex_action=QAction("기존 도면 3D 미리보기",window);toolbar.addAction(complex_action)
+ live_action=QAction("DA Studio 실시간 연동",window);toolbar.addAction(live_action)
  def check(notify=False):
-  cli=get_cli();action.setEnabled(cli is not None)
+  cli=get_cli();action.setEnabled(cli is not None);complex_action.setEnabled(cli is not None)
   msg="DAcad "+REQUIRED+" 연결됨" if cli else "DAcad "+REQUIRED+" 설치 후 연결 확인을 눌러주세요."
   action.setToolTip(msg)
+  ready=bool(cli and (cli.parent/"version.txt").read_text(encoding="utf-8-sig").strip()==REQUIRED)
+  live_action.setEnabled(ready);live_action.setToolTip("DAcad 1.7.1 필요" if not ready else "원본을 보존하는 작업 사본 연결")
   if notify:QMessageBox.information(window,"DAStudio",msg)
   return cli
  def choose():
@@ -70,4 +75,17 @@ def setup(app, get_cli=locate_cli):
   except Exception as e:QMessageBox.warning(window,"DAStudio",str(e))
  action.triggered.connect(choose)
  refresh.triggered.connect(lambda:check(True))
+ def complex_choose():
+  from .complex_ui import choose_existing
+  cli=check()
+  if cli:choose_existing(window,cli)
+ complex_action.triggered.connect(complex_choose)
+ def start_live(src=None):
+  from .official_live import launch
+  cli=check()
+  if not cli or (cli.parent/"version.txt").read_text(encoding="utf-8-sig").strip()!=REQUIRED:
+   QMessageBox.information(window,"DA Studio","실시간 연동에는 DAcad 1.7.1 설치가 필요합니다.");return
+  launch(window,cli,src)
+ live_action.triggered.connect(lambda:start_live())
+ window._dastudio_launch=start_live
  check()

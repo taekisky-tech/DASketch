@@ -249,3 +249,74 @@ def test_help_reuses_the_startup_check_and_offers_install_without_a_pin(app, set
     ud.start_check(win, False)
     assert win._update_dialog is dialog and win._release_check is None
     win.close()
+
+
+def test_stale_install_record_can_download_verified_setup_without_auto_run(app, settings, monkeypatch, tmp_path):
+    from core import windows_update as wu
+    from dataclasses import replace
+    import hashlib
+    data = b"installer"
+    version = "1.3.0"
+    name = wu.UPDATE_ASSET_NAME
+    url = f"{wu.PROJECT_URL}/releases/download/v{version}/{name}"
+    setup = uc.parse_release({"tag_name": "v1.3.0", "assets": [{"name": name, "state": "uploaded", "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest(), "browser_download_url": url}]}).setup
+    release = replace(RELEASE, version=version, setup=setup)
+    calls = []
+    monkeypatch.setattr(wu, "installed_executable", lambda: None)
+    monkeypatch.setattr(wu, "trusted_signers", lambda: ())
+    monkeypatch.setattr(ud.sys, "platform", "win32")
+    monkeypatch.setattr(wu, "user_log_dir", lambda: tmp_path)
+    monkeypatch.setattr(wu, "_open_asset", lambda u: __import__('io').BytesIO(data))
+    monkeypatch.setattr(wu, "verify_installer", lambda *args: calls.append(("verify", args)))
+    monkeypatch.setattr(wu, "prepare_install", lambda *args: pytest.fail("must not start installer"))
+    monkeypatch.setattr(ud.QMessageBox, "information", lambda *args: calls.append(("information", args[2])))
+    monkeypatch.setattr("core.desktop_open.reveal_in_folder", lambda path: calls.append(("show", path)))
+    dialog = ud.UpdateDialog(release, _window(), "1.2.9")
+    assert dialog.manual_setup and dialog.can_download and not dialog.can_install
+    assert dialog.download_button.text() == "Download Windows Setup"
+    dialog.download_button.click()
+    _wait(until=lambda: dialog.verified_setup is not None)
+    assert dialog.verified_setup.read_bytes() == data
+    assert dialog.download_button.text() == "Show Downloaded Setup"
+    assert [c[0] for c in calls] == ["verify", "information"]
+    assert calls[0][1] == (dialog.verified_setup, setup.sha256, (), version)
+    dialog.download_button.click()
+    assert calls[-1] == ("show", dialog.verified_setup)
+    dialog.close()
+
+
+def test_stale_record_does_not_allow_untrusted_publisher(app, monkeypatch):
+    from core import windows_update as wu
+    from dataclasses import replace
+    setup = wu.SetupAsset(wu.UPDATE_ASSET_NAME, f"{wu.PROJECT_URL}/releases/download/v1.3.0/{wu.UPDATE_ASSET_NAME}", 100, 'a'*64, '1.3.0')
+    monkeypatch.setattr(wu, "installed_executable", lambda: None)
+    monkeypatch.setattr(ud.sys, "platform", "win32")
+    def fail():
+        raise wu.UpdateInstallError("publisher invalid")
+    monkeypatch.setattr(wu, "trusted_signers", fail)
+    dialog = ud.UpdateDialog(replace(RELEASE, version='1.3.0', setup=setup), _window(), "1.2.9")
+    assert not dialog.manual_setup and not dialog.can_install and not dialog.can_download
+    assert dialog.download_button.text() == "View Release"
+    dialog.close()
+
+
+def test_stale_record_bad_hash_never_offers_setup(app, monkeypatch, tmp_path):
+    from core import windows_update as wu
+    from dataclasses import replace
+    setup = wu.SetupAsset(wu.UPDATE_ASSET_NAME, f"{wu.PROJECT_URL}/releases/download/v1.3.0/{wu.UPDATE_ASSET_NAME}", 5, 'a'*64, '1.3.0')
+    monkeypatch.setattr(wu, "installed_executable", lambda: None)
+    monkeypatch.setattr(ud.sys, "platform", "win32")
+    monkeypatch.setattr(wu, "trusted_signers", lambda: ())
+    monkeypatch.setattr(wu, "user_log_dir", lambda: tmp_path)
+    monkeypatch.setattr(wu, "_open_asset", lambda u: __import__('io').BytesIO(b"wrong"))
+    monkeypatch.setattr(wu, "verify_installer", lambda *args: pytest.fail("hash failed"))
+    monkeypatch.setattr(wu, "prepare_install", lambda *args: pytest.fail("never launch"))
+    monkeypatch.setattr("core.desktop_open.reveal_in_folder", lambda path: pytest.fail("must not expose bad file"))
+    warned=[]
+    monkeypatch.setattr(ud.QMessageBox, "warning", lambda *args: warned.append(args[2]))
+    dialog = ud.UpdateDialog(replace(RELEASE, version='1.3.0', setup=setup), _window(), "1.2.9")
+    dialog.download_button.click()
+    _wait(until=lambda: bool(warned))
+    assert not dialog.downloading and dialog.verified_setup is None
+    assert not list((tmp_path/'updates').iterdir())
+    dialog.close()

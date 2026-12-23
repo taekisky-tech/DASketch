@@ -1,3 +1,8 @@
+## [1.3.1] - 2026-12-23
+
+- DAStudio: reviewed native complex-plan 3D preview, live two-window working-copy link with DAcad 1.7.1, guarded connected opening and wall length edits.
+- Windows update: verified manual download fallback when automatic installation cannot finish.
+
 ## [1.3.0] - 2026-12-23
 
 - DAStudio: convert supported tagged DAcad 1.7.0 room DWG/DXF to new IGZ, preserving semantic layers and hiding coplanar wall edges.

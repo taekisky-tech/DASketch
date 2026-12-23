@@ -128,7 +128,7 @@ for _plat, _names in _DWG_FILES.items():
         datas.append(("vendor/libredwg/SOURCES.md", "vendor/libredwg"))
 
 # ── Hidden imports ───────────────────────────────────────────────────────────
-hiddenimports = [
+hiddenimports = ['concurrent.futures.thread', 'socket', 'uuid', 'ctypes', 'shapely',
     # Qt submodules sometimes missed by static analysis.
     'PySide6.QtOpenGL',
     'PySide6.QtOpenGLWidgets',

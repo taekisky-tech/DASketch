@@ -4800,5 +4800,9 @@
   "No preview available for this file.": "이 파일의 미리보기를 표시할 수 없습니다.",
   "Resize {panel}": "{panel} 높이 조절",
   "Drag up or down to change the height. Double-click to restore the default height.": "위아래로 끌어 높이를 조절하세요. 두 번 클릭하면 기본 높이로 돌아갑니다.",
-  "Reading library folders…": "라이브러리 폴더를 읽는 중…"
+  "Reading library folders…": "라이브러리 폴더를 읽는 중…",
+    "The installation record does not match the running DASketch. Download the verified Windows Setup and run it once after saving and closing DASketch.": "설치 등록 정보가 현재 실행 중인 DASketch와 일치하지 않습니다. 검증된 Windows 설치파일을 다운로드한 뒤 도면을 저장하고 DASketch를 종료한 후 한 번 설치하세요.",
+    "Download Windows Setup": "Windows 설치파일 다운로드",
+    "Show Downloaded Setup": "다운로드한 설치파일 보기",
+    "Windows Setup is downloaded and verified. Save all models, close DASketch, and run the setup from the displayed folder. Your installer is never run automatically when the installation record is missing or mismatched.": "Windows 설치파일 다운로드 및 검증을 완료했습니다. 모든 모델을 저장하고 DASketch를 종료한 후 표시된 폴더에서 설치파일을 실행하세요. 설치 등록 정보가 없거나 일치하지 않는 경우 설치파일을 자동 실행하지 않습니다."
 }

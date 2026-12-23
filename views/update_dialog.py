@@ -9,6 +9,7 @@ the keyboard from a tool in use.
 from __future__ import annotations
 
 import threading
+import sys
 
 from PySide6.QtCore import QObject, QSettings, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
@@ -70,9 +71,13 @@ class UpdateDialog(QDialog):
         self.progress.hide()
         col.addWidget(self.progress)
         self.signers = ()
+        self.can_install = False
+        self.manual_setup = False
+        unavailable = ""
+        installed = windows_update.installed_executable() if release.setup else None
         if not release.setup:
             unavailable = tr("This release does not include a verified Windows installer.")
-        elif not windows_update.installed_executable():
+        elif not installed and sys.platform != "win32":
             unavailable = tr("Install DASketch with Windows Setup to use in-app updates.")
         else:
             try:
@@ -80,8 +85,11 @@ class UpdateDialog(QDialog):
             except windows_update.UpdateInstallError:
                 unavailable = tr("The update publisher configuration is invalid.")
             else:
-                unavailable = ""
-        self.can_install = not unavailable
+                self.can_install = installed is not None
+                self.manual_setup = not self.can_install
+                if self.manual_setup:
+                    unavailable = tr("The installation record does not match the running DASketch. Download the verified Windows Setup and run it once after saving and closing DASketch.")
+        self.can_download = self.can_install or self.manual_setup
         if unavailable:
             hint = QLabel(unavailable)
             hint.setWordWrap(True)
@@ -99,7 +107,9 @@ class UpdateDialog(QDialog):
         self.later_button = QPushButton(tr("Remind Me Later"))
         self.later_button.clicked.connect(self.reject)
         row.addWidget(self.later_button)
-        self.download_button = QPushButton(tr("Download and Install") if self.can_install else tr("View Release"))
+        action = (tr("Download and Install") if self.can_install else
+                  tr("Download Windows Setup") if self.manual_setup else tr("View Release"))
+        self.download_button = QPushButton(action)
         self.download_button.setDefault(True)
         self.download_button.clicked.connect(self._download)
         row.addWidget(self.download_button)
@@ -110,12 +120,16 @@ class UpdateDialog(QDialog):
         self.reject()
 
     def _download(self) -> None:
-        if not self.can_install:
+        if not self.can_download:
             from core.desktop_open import open_url
             open_url(self.release.url)
             return
         if self.verified_setup:
-            self._confirm_install()
+            if self.manual_setup:
+                from core.desktop_open import reveal_in_folder
+                reveal_in_folder(self.verified_setup)
+            else:
+                self._confirm_install()
             return
         self.downloading = True
         for button in (self.skip_button, self.later_button, self.download_button):
@@ -151,8 +165,13 @@ class UpdateDialog(QDialog):
             QMessageBox.warning(self, tr("Updates"), tr("The update download could not be verified.") + "\n" + error)
             return
         self.verified_setup = path
-        self.download_button.setText(tr("Install now"))
-        self._confirm_install()
+        if self.manual_setup:
+            self.download_button.setText(tr("Show Downloaded Setup"))
+            QMessageBox.information(self, tr("Updates"), tr(
+                "Windows Setup is downloaded and verified. Save all models, close DASketch, and run the setup from the displayed folder. Your installer is never run automatically when the installation record is missing or mismatched."))
+        else:
+            self.download_button.setText(tr("Install now"))
+            self._confirm_install()
 
     def _confirm_install(self) -> None:
         answer = QMessageBox.question(
