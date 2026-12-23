@@ -1,3 +1,7 @@
+## [1.3.0] - 2026-12-23
+
+- DAStudio: convert supported tagged DAcad 1.7.0 room DWG/DXF to new IGZ, preserving semantic layers and hiding coplanar wall edges.
+
 # Changelog
 
 All notable changes to IngeTrazo are documented here.
