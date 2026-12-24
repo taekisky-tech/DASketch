@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from core.version import __version__ as HOST_VERSION
 
 HOSTS = {"cad_version": "1.7.2", "sketch_version": "1.3.2"}
 PROTOCOL = 1
@@ -85,16 +86,37 @@ def _version(value):
     return tuple(map(int, value.split(".")))
 
 
+def compatible_cad(value):
+    try:
+        return (1, 7, 2) <= _version(value) < (1, 8, 0)
+    except ValueError:
+        return False
+
+
+def compatible_sketch(value):
+    try:
+        return (1, 3, 2) <= _version(value) < (1, 4, 0)
+    except ValueError:
+        return False
+
+
+def compatible_pair(pair):
+    cad, sketch = pair.get("cad_version"), pair.get("sketch_version")
+    return (compatible_cad(cad) and compatible_sketch(sketch) and
+            (pair.get("protocol") == PROTOCOL or
+             (cad, sketch) == ("1.7.2", "1.3.2") and "protocol" not in pair))
+
+
 def _isolated_root(exe):
     try:
         top = exe.parents[3]
         marker = top / "DAStudio-pair.json"
-        if exe.parent.name != HOSTS["sketch_version"] or exe.parents[1].name != "versions" or exe.parents[2].name != "DASketch":
+        if exe.parent.name != HOST_VERSION or exe.parents[1].name != "versions" or exe.parents[2].name != "DASketch":
             return None
         if not marker.is_file():
             return None
         pair = _read(marker)
-        if pair.get("mode") == "isolated-test" and all(pair.get(k) == v for k, v in HOSTS.items()) and (top / "DAcad" / "portable.txt").is_file():
+        if pair.get("mode") == "isolated-test" and compatible_pair(pair) and pair.get("sketch_version") == HOST_VERSION and (top / "DAcad" / "portable.txt").is_file():
             return top / "DAStudioAddon"
     except (OSError, ValueError, IndexError, AttributeError):
         pass
@@ -105,14 +127,14 @@ def _installed_exe(exe):
     """Only the matching registered versioned executable may use the shared add-on."""
     if sys.platform != "win32" or not getattr(sys, "frozen", False) or exe.name.lower() != "dasketch.exe":
         return False
-    if exe.parent.name != HOSTS["sketch_version"] or exe.parent.parent.name.lower() != "versions":
+    if exe.parent.name != HOST_VERSION or exe.parent.parent.name.lower() != "versions":
         return False
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\DASketch\Installation") as key:
             recorded = Path(winreg.QueryValueEx(key, "Executable")[0]).resolve(strict=True)
             version = winreg.QueryValueEx(key, "Version")[0]
-        return recorded == exe and version == HOSTS["sketch_version"]
+        return recorded == exe and version == HOST_VERSION and compatible_sketch(version)
     except (OSError, ValueError, TypeError):
         return False
 

@@ -4,22 +4,25 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFileDialog,QMessageBox,QToolBar
-from .update_addon import selected_version,open_update
+from .update_addon import selected_version,open_update,compatible_cad,compatible_pair,HOST_VERSION
 DASTUDIO_ADDON_VERSION=selected_version()
 from .toolbar_icons import configure,decorate
-REQUIRED="1.7.2"
-SUPPORTED=("1.7.0","1.7.1","1.7.2")
+REQUIRED="1.7.2+"
+
+def cad_version(cli):
+ try:return (Path(cli).parent/"version.txt").read_text(encoding="utf-8-sig").strip()
+ except (OSError,UnicodeError):return ""
 def locate_cli():
  import winreg
  candidates=[]
  if getattr(sys,'frozen',False):
   exe=Path(sys.executable).resolve()
-  if len(exe.parents)>=4 and exe.parent.name=='1.3.2' and exe.parents[1].name=='versions' and exe.parents[2].name=='DASketch':
+  if len(exe.parents)>=4 and exe.parent.name==HOST_VERSION and exe.parents[1].name=='versions' and exe.parents[2].name=='DASketch':
    root=exe.parents[3];marker=root/'DAStudio-pair.json'
    if marker.is_file():
     try:
      cfg=json.loads(marker.read_text(encoding='utf-8-sig'));directory=root/'DAcad';cli=directory/'cadcraft-cli.exe'
-     if cfg.get('mode')=='isolated-test' and cfg.get('cad_version')==REQUIRED and cfg.get('sketch_version')=='1.3.2' and cli.is_file() and (directory/'DAcad.exe').is_file() and (directory/'portable.txt').is_file() and (directory/'version.txt').read_text(encoding='utf-8-sig').strip()==REQUIRED:return cli
+     if cfg.get('mode')=='isolated-test' and compatible_pair(cfg) and cfg.get('sketch_version')==HOST_VERSION and cli.is_file() and (directory/'DAcad.exe').is_file() and (directory/'portable.txt').is_file() and cad_version(cli)==cfg.get('cad_version'):return cli
     except (OSError,ValueError):pass
     return None
 
@@ -31,7 +34,7 @@ def locate_cli():
  for directory in candidates:
   try:
    cli=directory/"cadcraft-cli.exe"
-   if directory.is_absolute() and cli.is_file() and (directory/"DAcad.exe").is_file() and (directory/"version.txt").read_text(encoding="utf-8-sig").strip()in SUPPORTED:return cli
+   if directory.is_absolute() and cli.is_file() and (directory/"DAcad.exe").is_file() and (compatible_cad(cad_version(cli)) or cad_version(cli) in ("1.7.0","1.7.1")):return cli
   except (OSError,UnicodeError):pass
  return None
 def write_tagged_preview(src,dest,cli):
@@ -77,8 +80,8 @@ def setup(app, get_cli=locate_cli):
   cli=get_cli();action.setEnabled(cli is not None);complex_action.setEnabled(cli is not None)
   msg="DAcad "+REQUIRED+" 연결됨" if cli else "DAcad "+REQUIRED+" 설치 후 연결 확인을 눌러주세요."
   action.setToolTip("DAcad 3D 변환 · "+msg)
-  ready=bool(cli and (cli.parent/"version.txt").read_text(encoding="utf-8-sig").strip()==REQUIRED)
-  live_action.setEnabled(ready);live_action.setToolTip("DAcad 1.7.2 필요" if not ready else "원본을 보존하는 작업 사본 연결")
+  ready=bool(cli and compatible_cad(cad_version(cli)))
+  live_action.setEnabled(ready);live_action.setToolTip("DAcad 1.7.2+ 필요" if not ready else "원본을 보존하는 작업 사본 연결")
   if notify:QMessageBox.information(window,"DAStudio",msg)
   return cli
  def choose():
@@ -104,8 +107,8 @@ def setup(app, get_cli=locate_cli):
  def start_live(src=None):
   from .official_live import launch
   cli=check()
-  if not cli or (cli.parent/"version.txt").read_text(encoding="utf-8-sig").strip()!=REQUIRED:
-   QMessageBox.information(window,"DA Studio","DA Studio 연결에는 DAcad 1.7.2 설치가 필요합니다.");return
+  if not cli or not compatible_cad(cad_version(cli)):
+   QMessageBox.information(window,"DA Studio","DA Studio 연결에는 DAcad 1.7.2+ 설치가 필요합니다.");return
   launch(window,cli,src)
  live_action.triggered.connect(lambda:start_live())
  window._dastudio_launch=start_live

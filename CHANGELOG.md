@@ -1,3 +1,8 @@
+## [1.3.3] - 2026-12-24
+
+- DA Studio host-only patch: authenticated protocol-1 DAcad 1.7.2 through 1.7.x peers; same registered process executable, signed independent engine unchanged.
+- DAcad 1.7.3 requires DASketch 1.3.3 once; later protocol-compatible patch updates do not require rebuilding the engine.
+
 ## [1.3.1] - 2026-12-23
 
 - DAStudio: reviewed native complex-plan 3D preview, live two-window working-copy link with DAcad 1.7.1, guarded connected opening and wall length edits.

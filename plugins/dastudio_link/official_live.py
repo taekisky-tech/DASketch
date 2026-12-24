@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication,QFileDialog,QMessageBox,QDialog
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from .live_sync import CadConnection
+from .update_addon import compatible_cad,PROTOCOL
 from .realtime_link import RealtimeLink
 
 def free_port():
@@ -59,15 +60,37 @@ class ExistingCad:
         try:return None if k.GetExitCodeProcess(h,ctypes.byref(code)) and code.value==259 else code.value
         finally:k.CloseHandle(h)
 
+def verify_peer_image(pid, cli):
+    """Match the live OS process image to the selected installed CAD executable."""
+    from ctypes import wintypes
+    k=ctypes.WinDLL('kernel32',use_last_error=True)
+    k.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+    k.OpenProcess.restype=wintypes.HANDLE
+    k.QueryFullProcessImageNameW.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.LPWSTR,ctypes.POINTER(wintypes.DWORD)]
+    k.QueryFullProcessImageNameW.restype=wintypes.BOOL
+    k.CloseHandle.argtypes=[wintypes.HANDLE]
+    h=k.OpenProcess(0x1000,False,pid)
+    if not h:raise ValueError("Cannot query CAD peer executable")
+    try:
+        buf=ctypes.create_unicode_buffer(32768);size=wintypes.DWORD(len(buf))
+        if not k.QueryFullProcessImageNameW(h,0,buf,ctypes.byref(size)) or not os.path.samefile(buf.value,Path(cli).parent/"DAcad.exe"):
+            raise ValueError("Unregistered CAD peer executable")
+    finally:k.CloseHandle(h)
+
+
 def peer_folder():return Path(os.environ['LOCALAPPDATA'])/'DAStudio'/'CadPeers'
 
-def choose_peer(source,trace):
+def choose_peer(source,trace,cli):
     """Reuse exactly the authenticated CAD peer whose active DWG is the source."""
     def read_peer(path):
         data=json.loads(path.read_text(encoding='utf8'))
         peer=ExistingCad(data['pid']);port=int(data['port'])
         if path.stem!=str(peer.pid) or not 1<=port<=65535 or peer.poll() is not None:
             raise ValueError('invalid CAD peer')
+        version=(Path(cli).parent/'version.txt').read_text(encoding='utf-8-sig').strip()
+        if not compatible_cad(version) or (data.get('protocol')!=PROTOCOL and not (version=='1.7.2' and 'protocol' not in data)):
+            raise ValueError("Incompatible CAD peer protocol")
+        verify_peer_image(peer.pid,cli)
         return peer,port
     pid=os.environ.get('DASTUDIO_EXISTING_CAD_PID');port=os.environ.get('DASTUDIO_EXISTING_CAD_PORT')
     if pid or port:
@@ -168,7 +191,7 @@ class Session:
         self.future=self.pool.submit(self._start_cad);self.timer.start()
     def _start_cad(self):
         # Both installed and isolated hosts reuse the existing CAD process.
-        self.proc,port=choose_peer(self.source,self.run/'peer-probe.jsonl')
+        self.proc,port=choose_peer(self.source,self.run/'peer-probe.jsonl',self.cli)
         self.pointer=peer_folder()/f'{self.proc.pid}.run.json'
         token=Path(os.environ["LOCALAPPDATA"])/f'cadcraft-control-{port}.token'
         for _ in range(100):
@@ -184,6 +207,8 @@ class Session:
         else:raise RuntimeError("DAcad 연결 실패")
         if self.cancelled:raise RuntimeError('연결 취소')
         info=self.cad.call('drawing.inspect',{'entities':False})
+        if not all(k in info for k in ('uid','units','running')):
+            raise RuntimeError('Unsupported CAD control protocol')
         if info.get('running') or info.get('dirty') or info.get('blockEditor'):
             raise RuntimeError('DAcad에서 현재 명령을 완료하고 도면을 저장하세요.')
         if not info.get('path') or not os.path.samefile(info['path'],self.source):
@@ -230,7 +255,7 @@ class Session:
         try:
             if self.start_phase=='connect':
                 self.initial_snap,self.initial_plan,self.initial_commands=self.future.result()
-                if not self.cad.has_compact:raise RuntimeError("DAcad 1.7.2 정식 설치가 필요합니다.")
+                if not self.cad.has_compact:raise RuntimeError("DAcad 1.7.2+ 정식 설치가 필요합니다.")
                 from .complex_ui import ReviewDialog
                 self.review=ReviewDialog(self.initial_plan,self.w)
                 self.review.setWindowModality(Qt.NonModal);self.review.setModal(False)
