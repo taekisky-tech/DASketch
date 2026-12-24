@@ -2808,6 +2808,8 @@ class MainWindow(QMainWindow):
             rm_act.triggered.connect(self.remove_appimage_from_menu)
             help_menu.addAction(rm_act)
             help_menu.addSeparator()
+        from views.help_update_badge import install
+        badges=install(self,help_menu)
         from core.update_check import store_managed
         if not store_managed():
             updates_action = QAction(tr("DASketch Update…"), self)
@@ -2815,6 +2817,8 @@ class MainWindow(QMainWindow):
                 "See whether a newer version of DASketch is out."))
             updates_action.triggered.connect(self._on_check_updates)
             help_menu.addAction(updates_action)
+            updates_action.setObjectName("dasketch_check_updates")
+            badges.register("sketch",updates_action,tr("DASketch Update…"),__version__)
         about_action = QAction(tr("About DASketch"), self)
         about_action.setObjectName("dasketch_about")
         about_action.setStatusTip(tr(
@@ -8407,8 +8411,14 @@ class MainWindow(QMainWindow):
         # Extents did nothing after zooming far away (Marco, 23-09).
         # Visible reference images too: a plan imported to trace on stayed
         # off screen while Zoom Selection over it did frame it.
+        cad_dims=[d for d in self.viewport.scene.dimensions if getattr(d,"cad_source_id",None) and self.viewport.scene.entity_visible(d)]
+        pts=[q for d in cad_dims for q in (d.a,d.b,*d.line_points())]
+        dims_bounds=None
+        if pts:
+            dims_bounds=(QVector3D(min(q.x() for q in pts),min(q.y() for q in pts),min(q.z() for q in pts)),
+                         QVector3D(max(q.x() for q in pts),max(q.y() for q in pts),max(q.z() for q in pts)))
         for extra in (self._figure_bounds(), self._image_bounds(),
-                      self._point_cloud_bounds()):
+                      self._point_cloud_bounds(),dims_bounds):
             if extra is None:
                 continue
             lo, hi = extra

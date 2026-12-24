@@ -34,7 +34,8 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
     src=plan['source_entities'];origin=plan['origin_mm'];a=plan['assumptions_mm']
     if not 0<a['door']<a['wall'] or not 0<=a['sill']<a['sill']+a['window']<a['wall']:
         raise ValueError('Invalid height assumptions')
-    scene=Scene();objects=[];approved=approved_openings or {}
+    from .cad_units import ensure_mm
+    scene=ensure_mm(Scene());objects=[];approved=approved_openings or {}
     walls=plan['walls'];colls=plan['columns'];wall_union=unary_union([Polygon(x['polygon_mm']) for x in walls])
     def group(obj,maker,layer,color,part='',role=None,z0=0,z1=0,recipe=None,source_override=None):
         geo_src=source_override if source_override is not None else src
@@ -57,6 +58,22 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
         g.layer=layer
         for f in m.faces:f.attrs['color']=color
         objects.append(meta);return g
+    def heights(o,role):
+        v=o.get("height_override")
+        if v and v.get("role")==role:return v["base_mm"],v["base_mm"]+v["height_mm"]
+        z=a["sill"] if role=="window" else 0
+        return z,z+a[role]
+    def wall_bounds(o):
+        v=o.get("height_override")
+        return (v["base_mm"],v["base_mm"]+v["height_mm"]) if v else (0,a["wall"])
+    def host_bounds(o):
+        gp=Polygon(o["polygon_mm"])
+        related=[w for w in walls if Polygon(w["polygon_mm"]).distance(gp)<=.051]
+        if o.get("room_wall_id"):
+            related=[w for w in related if w.get("wall_id")==o["room_wall_id"]] or related
+        if not related:return 0,a["wall"]
+        values=[wall_bounds(w) for w in related]
+        return max(v[0] for v in values),min(v[1] for v in values)
     accepted=[(o,approved[o['id']]) for o in plan['openings'] if approved.get(o['id']) in ('door','window')]
     gap_polys=[Polygon(o['polygon_mm']) for o,role in accepted]
     if 'wall_gap_envelope' in plan:
@@ -82,13 +99,26 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
         token=f'component-{ordinal}' if multiplicity[source_key]>1 else ''
         part_for=lambda j:f'{token}:{j}' if token else str(j)
         obj=dict(id=ident('wall',hs,token),role='wall',source_handles=hs,source_cad_layers=sorted({src[h]['layer'] for h in hs}),polygon_mm=list(p.exterior.coords)[:-1],confidence='union-of-reviewed-wall-candidates',editable='read-only')
-        if la:
-            footprints=list(polygons(p.intersection(wall_base)))
-            spec=[(g,0,a['wall'],[],'base') for g in footprints]
+        relevant=[o for o in walls if Polygon(o['polygon_mm']).intersection(p).area>.01]
+        override=any(o.get('height_override') for o in relevant) or any(o.get('height_override') for o,role in la)
+        if la or override:
+            # Subregions with different elevations are unioned by vertical slices.
+            if override:
+                spec=[]
+                for w in relevant:
+                    lo,hi=wall_bounds(w)
+                    for g in polygons(Polygon(w['polygon_mm']).intersection(p).intersection(wall_base)):
+                        if g.area>.01:spec.append((g,lo,hi,[],w['id']))
+            else:
+                footprints=list(polygons(p.intersection(wall_base)))
+                spec=[(g,0,a['wall'],[],'base') for g in footprints]
             for o,role in la:
-                gp=Polygon(o['polygon_mm']);z=a['sill'] if role=='window' else 0;Z=z+a['window'] if role=='window' else a['door']
-                for lo,hi in [(0,z),(Z,a['wall'])]:
+                gp=Polygon(o['polygon_mm']);z,Z=heights(o,role);bottom,top=host_bounds(o)
+                if not bottom<=z<Z<top:raise ValueError('문·창 높이가 연결된 벽체 밖입니다: '+o['id'])
+                for lo,hi in [(bottom,z),(Z,top)]:
                     if hi>lo:spec.append((gp,lo,hi,[],o['id']))
+            if not spec:raise ValueError('벽체 높이 영역 없음')
+            zmin=min(v[1] for v in spec);zmax=max(v[2] for v in spec)
             family=fp([obj['id'],pk(p),[(pk(g),lo,hi) for g,lo,hi,_,_ in spec],origin])
             count=oldfam.get(family)
             known=count is not None and all(ident('wall',hs,part_for(j)) in old for j in range(count))
@@ -101,7 +131,7 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
                 def maker(j=j):
                     if pieces is None:raise RuntimeError('cache miss with no mesh builder')
                     return pieces[j]
-                group(obj,maker,'A-WALL 벽체',[.83,.84,.86],part_for(j),z1=a['wall'],recipe=[family,j])
+                group(obj,maker,'A-WALL 벽체',[.83,.84,.86],part_for(j),z0=zmin,z1=zmax,recipe=[family,j])
         else:
             group(obj,lambda:poly_mesh(orient(p,sign=1),0,a['wall']),'A-WALL 벽체',[.83,.84,.86],z1=a['wall'],recipe=pk(p))
     for o in colls:
@@ -112,15 +142,16 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
     for o,role in accepted:
         p=Polygon(o['polygon_mm']);x,y,X,Y=p.bounds;axis='x' if X-x>Y-y else 'y'
         start,end,b,B=(x,X,y,Y) if axis=='x' else (y,Y,x,X)
-        z=a['sill'] if role=='window' else 0;Z=z+a['window'] if role=='window' else a['door']
-        if not 0<=z<Z<a['wall'] or end-start<=100:continue
-        mid=(b+B)/2;f=45;depth=min(80,B-b);ae=[start,start+f,end-f,end];ze=[z,z+f,Z-f,Z] if z else [z,Z-f,Z]
-        occupied={(i,j) for i in range(3) for j in range(len(ze)-1) if i in (0,2) or j==len(ze)-2 or (z and j==0)}
+        z,Z=heights(o,role);bottom,top=host_bounds(o)
+        if not bottom<=z<Z<top:raise ValueError('문·창 높이가 연결된 벽체 밖입니다: '+o['id'])
+        if end-start<=100:continue
+        mid=(b+B)/2;f=45;depth=min(80,B-b);ae=[start,start+f,end-f,end];ze=[z,z+f,Z-f,Z] if role=='window' else [z,Z-f,Z]
+        occupied={(i,j) for i in range(3) for j in range(len(ze)-1) if i in (0,2) or j==len(ze)-2 or (role=='window' and j==0)}
         layer='A-WINDOW 창' if role=='window' else 'A-DOOR 문'
-        color=[.28,.38,.48] if z else [.4,.28,.18]
+        color=[.28,.38,.48] if role=='window' else [.4,.28,.18]
         recipe=[axis,start,end,b,B,z,Z]
         group(o,lambda:mesh_cells(axis,mid-depth/2,mid+depth/2,ae,ze,occupied),layer,color,'frame',role=role+'_frame',z0=z,z1=Z,recipe=recipe)
-        group(o,lambda:mesh_cells(axis,mid-4,mid+4,[start+f,end-f],[z+f,Z-f],{(0,0)}),layer,[.35,.73,.88] if z else [.54,.4,.25],'panel',role=role+'_panel',z0=z+f,z1=Z-f,recipe=recipe)
+        group(o,lambda:mesh_cells(axis,mid-4,mid+4,[start+f,end-f],[z+f,Z-f],{(0,0)}),layer,[.35,.73,.88] if role=='window' else [.54,.4,.25],'panel',role=role+'_panel',z0=z+f,z1=Z-f,recipe=recipe)
     for slab in plan.get('floors',[]):
         poly=orient(Polygon(slab['polygon_mm']),sign=1)
         z1=slab['top_mm'];z0=z1-slab['thickness_mm']
@@ -167,6 +198,9 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
         g.name='2D 원본 도면 참조';g.locked=True
         ly=scene.layer(LAYER);ly.locked=True;ly.printable=False
     result={k:v for k,v in plan.items() if k not in ('walls','columns','openings','reviews')}
+    from .cad_dimensions import build_dimensions
+    dims,unsupported_dims=build_dimensions(scene,plan)
+    result.update(cad_dimension_handles=dims,cad_dimension_unsupported_handles=unsupported_dims)
     result.update(drawing_reference_layer=LAYER,drawing_reference_handles=supported,drawing_reference_unsupported_handles=omitted,drawing_reference_segment_count=len(segments))
     result.update(coplanar_visible_edges=0,objects=objects,preview_group_count=len(scene.groups),review_count=len(review),approved_opening_count=len(accepted),wall_candidate_count=len(walls),column_candidate_count=len(colls))
     return Delta(scene,result,new,newfam,reused,rebuilt,time.perf_counter()-t)

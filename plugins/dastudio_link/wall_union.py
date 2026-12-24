@@ -12,15 +12,14 @@ def build(pieces):
  xs=sorted({v[0] for poly,*_ in pieces for v in poly.exterior.coords})
  ys=sorted({v[1] for poly,*_ in pieces for v in poly.exterior.coords})
  zs=sorted({z for _,a,b,*_ in pieces for z in (a,b)})
- cells=set()
+ cells=set();expected=0.
  for k,(z,Z) in enumerate(zip(zs,zs[1:])):
-  slab=unary_union([poly for poly,a,b,*_ in pieces if a<=(z+Z)/2<b])
+  slab=unary_union([poly for poly,a,b,*_ in pieces if a<=(z+Z)/2<b]);expected+=slab.area*(Z-z)/1e9
   for i,(x,X) in enumerate(zip(xs,xs[1:])):
    for j,(y,Y) in enumerate(zip(ys,ys[1:])):
     if slab.covers(Point((x+X)/2,(y+Y)/2)):
      cells.add((i,j,k))
  volume=sum((xs[i+1]-xs[i])*(ys[j+1]-ys[j])*(zs[k+1]-zs[k]) for i,j,k in cells)/1e9
- expected=sum(poly.area*(b-a) for poly,a,b,*_ in pieces)/1e9
  assert abs(expected-volume)<1e-9,(expected,volume)
  adj=[((0,0,-1),(3,2,1,0)),((0,0,1),(4,5,6,7)),((0,-1,0),(0,1,5,4)),((1,0,0),(1,2,6,5)),((0,1,0),(2,3,7,6)),((-1,0,0),(3,0,4,7))]
  remaining=set(cells);components=[]

@@ -72,6 +72,9 @@ def setup(app, get_cli=locate_cli):
  if help_menu is not None:
   update_action=QAction("DA Studio 업데이트",window)
   update_action.setObjectName("dastudio_check_updates")
+  badges=getattr(window,"_help_update_badges",None)
+  if badges:badges.register("studio",update_action,"DA Studio 업데이트",selected_version())
+  elif selected_version()!="unavailable":update_action.setText("DA Studio 업데이트 v"+selected_version())
   update_action.setStatusTip("DA Studio 부가기능만 업데이트합니다.")
   update_action.triggered.connect(lambda:open_update(window))
   about=next((a for a in help_menu.actions() if a.objectName()=="dasketch_about"),None)
@@ -104,12 +107,15 @@ def setup(app, get_cli=locate_cli):
   cli=check()
   if cli:choose_existing(window,cli)
  complex_action.triggered.connect(complex_choose)
- def start_live(src=None):
+ def start_live(src=None,requested=None):
   from .official_live import launch
   cli=check()
   if not cli or not compatible_cad(cad_version(cli)):
    QMessageBox.information(window,"DA Studio","DA Studio 연결에는 DAcad 1.7.2+ 설치가 필요합니다.");return
-  launch(window,cli,src)
+  launch(window,cli,src,requested=requested)
  live_action.triggered.connect(lambda:start_live())
  window._dastudio_launch=start_live
+ if os.name=="nt" and getattr(sys,"frozen",False):
+  from .sketch_peer import SketchPeer
+  window._dastudio_sketch_peer=SketchPeer(window,get_cli,start_live)
  check()

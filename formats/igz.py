@@ -1074,7 +1074,8 @@ def _save_document(scene, path, *, large, stream=None, thumbnail=None,
              "offset": [d.offset.x(), d.offset.y(), d.offset.z()],
              **({"axis": d.axis} if getattr(d, "axis", None) else {}),
              **({"layer": d.layer} if getattr(d, "layer", None) else {}),
-             **({"text": d.text} if getattr(d, "text", None) else {})}
+             **({"text": d.text} if getattr(d, "text", None) else {}),
+             **({"cad_source_id": d.cad_source_id,"cad_source_fingerprint": d.cad_source_fingerprint} if getattr(d,"cad_source_id",None) else {})}
             for d in dims
         ]
     mats = getattr(scene, "materials", None)
@@ -2217,7 +2218,9 @@ def _load_into_inner(scene, path: Path, progress=None) -> None:
             QVector3D(*raw["a"]), QVector3D(*raw["b"]),
             QVector3D(*raw["offset"]), layer=raw.get("layer") or None,
             text=raw.get("text") or None, axis=raw.get("axis") or None)
-        dim.bind(scene)         # the vertex at that spot is the one snapped to
+        if isinstance(raw.get("cad_source_id"),str) and isinstance(raw.get("cad_source_fingerprint"),str):
+            dim.cad_source_id=raw["cad_source_id"];dim.cad_source_fingerprint=raw["cad_source_fingerprint"]
+        else:dim.bind(scene)         # the vertex at that spot is the one snapped to
         scene.dimensions.append(dim)
 
     # A document from before the ends could be chosen drew oblique ticks:

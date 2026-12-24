@@ -46,5 +46,7 @@ def apply_forward(scene,delta,previous,recipes):
     # Root mesh, unlinked groups, custom layers, scene views and user materials
     # remain untouched. Generated changed groups are replaced, not CAD-written.
     scene.groups[:]=[*final,*locals_]
+    from .cad_dimensions import merge_dimensions
+    merge_dimensions(scene,delta.scene.dimensions)
     scene.clear_selection();scene.version+=1
     return new_managed,{"reused":len(delta.reused & found.keys()),"rebuilt":len(delta.rebuilt),"removed":len(set(found)-set(delta.recipes)),"local_groups_preserved":len(locals_),"local_deleted_preserved":len(delta.reused-found.keys())}

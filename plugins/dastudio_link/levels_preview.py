@@ -20,11 +20,12 @@ def registered_entities(entities,window):
     return engine_call("registered_entities",{"entities":entities,"window":window})
 
 def build_levels(snapshot,manifest,approved_by_floor=None):
-    bs=validate(manifest);scene=Scene();rows=[];ids=set()
+    from .cad_units import ensure_mm
+    bs=validate(manifest);scene=ensure_mm(Scene());rows=[];ids=set()
     for f in manifest['floors']:
         building=bs[f['building_id']];es=registered_entities(snapshot.entities,f['window_mm'])
-        plan=analyze_entities(es,snapshot.layers,source_sha256=snapshot.fingerprint,origin_mm=f['origin_mm'])
-        plan['assumptions_mm']['wall']=f['height_mm']
+        from .level_scope import analyze_scoped
+        plan=analyze_scoped(es,snapshot.layers,snapshot.fingerprint,{**f,'floor_id':f['id'],'revision':manifest['revision']})
         if approved_by_floor is None:approved={}
         else:approved=approved_by_floor.get(f['id'],{})
         delta=build_delta(plan,approved)
@@ -45,5 +46,11 @@ def build_levels(snapshot,manifest,approved_by_floor=None):
             source=delta.scene.layer(group.layer)
             if scene.layer(layer) is None:scene.layers.append(Layer(layer,color=source.color,visible=source.visible,locked=source.locked,printable=source.printable))
             group.layer=layer;scene.groups.append(group)
+        for dim in delta.scene.dimensions:
+            dim.a=dim.a+shift;dim.b=dim.b+shift
+            source=delta.scene.layer(dim.layer)
+            layer=building["name"]+"/"+f["name"]+" | "+dim.layer
+            if scene.layer(layer) is None:scene.layers.append(Layer(layer,color=source.color,visible=source.visible,locked=source.locked,printable=source.printable))
+            dim.layer=layer;dim.cad_source_id=f["id"]+":"+dim.cad_source_id;scene.dimensions.append(dim)
         rows.append({'floor_id':f['id'],'sheet_key':f['sheet_key'],'z_mm':f['z_mm'],'height_mm':f['height_mm'],'entity_handles':[e['handle'] for e in es],'groups':len(delta.scene.groups),'review_count':delta.mapping['review_count'],'opening_count':delta.mapping['approved_opening_count']})
     return scene,rows

@@ -1,3 +1,8 @@
+# DASketch 1.3.4
+
+- DA Studio linked drawing/IGZ persistence, existing window reuse, millimetre units and CAD linear annotations.
+- Single action full sync with separate selective sync; height metadata and Help update status.
+
 ## [1.3.3] - 2026-12-24
 
 - DA Studio host-only patch: authenticated protocol-1 DAcad 1.7.2 through 1.7.x peers; same registered process executable, signed independent engine unchanged.

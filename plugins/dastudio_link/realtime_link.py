@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QToolBar,QLabel,QDialog,QMessageBox
 from PySide6.QtGui import QAction
 from PySide6.QtCore import QTimer,Qt
 from .fast_scene import build_delta
+from .cad_units import ensure_mm
 from .forward_merge import managed_groups,apply_forward
 from .toolbar_icons import configure,decorate
 from .selective_sync import ALL,CATEGORIES,SelectiveDialog,checked_labels,normalize,status as category_status,compose
@@ -20,7 +21,7 @@ from views.headless import open_quietly
 class RealtimeLink:
     def __init__(self,w,cad,run,qa=False):
         self.w=w;self.cad=cad;self.cad.protect_forward_only();self.run=Path(run);self.qa=qa
-        self.managed={};self.last_sync_ok=False;self.local_modified=False
+        self.managed={};self.last_sync_ok=False;self.local_modified=False;self.project=None
         from . import DASTUDIO_ADDON_VERSION
         self.addon_version=DASTUDIO_ADDON_VERSION
         write_engine_proof(self.run)
@@ -45,7 +46,8 @@ class RealtimeLink:
             if fn:action.triggered.connect(fn)
             toolbar.addAction(action);self.active_actions.append(action);return action
         self.disconnect_action=add('연결 종료','unlink',lambda:getattr(self,'disconnect_callback',lambda:None)(),False)
-        self.sync_action=add('2D → 3D 선택 동기화','sync',lambda:self.request_sync(),tip='벽·문·창·기둥·바닥·도면 체크 후 선택 동기화')
+        self.sync_action=add('2D → 3D 동기화','sync',lambda:self.request_sync(),tip='현재 연결 범위 전체 동기화')
+        self.selective_action=add('2D → 3D 선택 동기화','check',lambda:self.request_sync(selective=True),tip='필요할 때만 벽·문·창·기둥·바닥·도면 선택')
         self.levels_action=add('층 관리','levels',self.open_levels,tip='DAcad에서 연결 대상 및 층 관리 열기')
         self.history_action=add('변경 내역','history',self.open_history)
         self.pause_action=add('연동 일시중지','pause');self.pause_action.setCheckable(True);self.pause_action.toggled.connect(self.set_pause)
@@ -99,6 +101,7 @@ class RealtimeLink:
         self.paused=on
         self.log('연동 일시중지 (작업본 보존)' if on else '2D → 3D 수동 동기화 대기')
         self.sync_action.setEnabled(not on and not self.commit_uncertain)
+        self.selective_action.setEnabled(not on and not self.commit_uncertain)
     def stop(self,msg):
         self.pause_action.setChecked(True);self.log('연동 중지: '+str(msg))
     def preview(self,snap,initial=False,plan_override=None,approvals_override=None,delta_override=None,commands_override=None):
@@ -112,13 +115,47 @@ class RealtimeLink:
             if dialog.exec()!=QDialog.Accepted:raise RuntimeError('변환 검토 취소')
             self.approved=dialog.approvals()
         d=delta_override if delta_override is not None else build_delta(plan,self.approved)
-        out=self.run/'linked-0001.igz';igz.save_scene(d.scene,out)
+        out=self.project.igz if self.project is not None else self.run/'linked-0001.igz'
+        if out.exists():raise RuntimeError('기존 IGZ를 덮어쓰지 않습니다.')
+        igz.save_scene(d.scene,out)
         if not open_quietly(self.w,out):raise RuntimeError('IGZ 열기 실패')
         self.doc=self.w._doc;self.w._on_zoom_extents()
         self.managed=managed_groups(self.w.viewport.scene,d.recipes)
         self.local_modified=False
         self.latest_raw_plan=plan;self.latest_raw_fingerprint=snap.fingerprint
         self._commit(snap,plan,d,{'mode':'initial','elapsed_s':time.perf_counter()-t,'geometry_s':d.seconds},'2D → 3D 최초 연결',{'reused':0,'rebuilt':len(d.rebuilt),'removed':0})
+    def adopt_project(self,snap,plan,approvals,delta):
+        from core.scene import Scene
+        check=Scene();igz.load_into(check,self.project.igz)
+        actual={g.uid:g for g in check.groups if (g.ext or {}).get("DAStudio",{}).get("id")==g.uid}
+        expected={g.uid:g for g in delta.scene.groups}
+        structural=lambda g:g.ext["DAStudio"].get("role") not in ("drawing_reference","review")
+        required=[uid for uid,g in expected.items() if structural(g)]
+        unexpected=[uid for uid,g in actual.items() if structural(g) and uid not in expected]
+        if unexpected or any(uid not in actual or actual[uid].ext["DAStudio"].get("source_geometry_fingerprints")!=expected[uid].ext["DAStudio"].get("source_geometry_fingerprints") for uid in required):
+            raise ValueError("이전 IGZ와 현재 DWG의 연동 객체가 다릅니다. 기존 3D 작업본과 백업은 보존했습니다. 동일했던 DWG/IGZ를 선택하세요.")
+        if not open_quietly(self.w,self.project.igz):raise RuntimeError("기존 IGZ 열기 실패")
+        self.doc=self.w._doc;scene=ensure_mm(self.doc.viewport.scene)
+        from .cad_dimensions import merge_dimensions
+        for layer in delta.scene.layers:
+            if scene.layer(layer.name) is None:scene.layers.append(layer)
+        merge_dimensions(scene,delta.scene.dimensions);scene.version+=1
+        self.plan=plan;self.approved=approvals;self.recipes=delta.recipes;self.families=delta.wall_families;self.rev=1;self.mapping=delta.mapping
+        self.baseline=snap;self.latest_raw_plan=plan;self.latest_raw_fingerprint=snap.fingerprint
+        self.managed=managed_groups(scene,self.recipes);self.content_base=scene.content_version;self.last_sync_ok=True
+        self.project.checkpoint(self,backup=False)
+        self.log("이전 연동 DWG/IGZ 이어서 작업 등록 완료 · 원본 백업")
+    def restore_project(self,snap,state):
+        # Load the one paired IGZ as-is, including its independent Sketch edits.
+        if not open_quietly(self.w,self.project.igz):raise RuntimeError("기존 IGZ 열기 실패")
+        self.doc=self.w._doc;ensure_mm(self.doc.viewport.scene)
+        self.plan=state["plan"];self.approved=state["approved"];self.recipes=state["recipes"];self.families=state["families"];self.rev=state["revision"]
+        self.mapping=state.get("mapping");self.approved_by_floor=state.get("approved_by_floor",{})
+        self.baseline=snap;self.latest_raw_plan=None;self.latest_raw_fingerprint=None
+        self.managed=managed_groups(self.doc.viewport.scene,self.recipes)
+        self.content_base=self.doc.viewport.scene.content_version
+        self.last_sync_ok=True
+        self.log("기존 DWG/IGZ 재연결 · 백업 완료")
     def _commit(self,snap,plan,d,stats,direction,change):
         self.rev+=1;self.baseline=snap;self.plan=plan;self.mapping=d.mapping
         if plan.get('scope'):self.approved_by_floor[plan['scope']['floor_id']]=dict(self.approved)
@@ -134,6 +171,7 @@ class RealtimeLink:
         self.log(f'{direction} | 변경 {change["rebuilt"]}개 · 유지 {change["reused"]}개'+suffix)
         self._save_selective(plan.get('selective_sync',{}))
         self.w.layers_dock.on_scene_changed()
+        if self.project is not None:self.project.checkpoint(self,backup=self.rev>1)
     def _read(self):
         if not self.cad.has_compact and self.cad.call('cmdline.state').get('running') is not None:return None
         snap=self.cad.snapshot()
@@ -148,12 +186,24 @@ class RealtimeLink:
         current=self._read()
         if current is None:return None
         if current.info.get('uid')!=self.baseline.info.get('uid'):raise RuntimeError('연결한 DAcad 도면 탭을 선택하세요.')
-        if current.fingerprint==self.latest_raw_fingerprint and self.latest_raw_plan is not None:
+        scoped=(self.latest_raw_plan or self.plan).get('scope')
+        scope_changed=False
+        if scoped:
+            files=sorted(self.run.glob('levels-*.json'))
+            if files:
+                manifest=json.loads(files[-1].read_text(encoding='utf8'))
+                row=next((f for f in manifest['floors'] if f['id']==scoped['floor_id']),None)
+                if row is None:raise RuntimeError('기존 층 등록을 찾을 수 없습니다.')
+                scope_changed=manifest['revision']!=scoped.get('revision')
+        if current.fingerprint==self.latest_raw_fingerprint and self.latest_raw_plan is not None and not scope_changed:
             latest=self.latest_raw_plan
         else:
             from .level_scope import reanalyze
-            p=reanalyze(self.latest_raw_plan or self.plan,current.entities,current.layers,current.fingerprint,self.cad.document)
-            if not p.get('tagged_room'):p['assumptions_mm']=dict(self.plan['assumptions_mm'])
+            if scope_changed:
+                from .level_scope import analyze_scoped
+                p=analyze_scoped(current.entities,current.layers,current.fingerprint,{**row,'floor_id':row['id'],'revision':manifest['revision']})
+            else:p=reanalyze(self.latest_raw_plan or self.plan,current.entities,current.layers,current.fingerprint,self.cad.document)
+            if not p.get('tagged_room') and not p.get('scope'):p['assumptions_mm']=dict(self.plan['assumptions_mm'])
             latest=normalize(p)
         # Launch independent recognition/status only in this worker; GUI displays the resulting checks.
         return current,latest,category_status(self.plan,self.approved,latest)
@@ -174,6 +224,11 @@ class RealtimeLink:
             self.log('체크된 항목 없음 · 기존 모델 유지');return
         self.local_modified=self.local_modified or self.w.viewport.scene.content_version!=self.content_base
         if not any(report[k]['pending'] for k in self.last_selection):
+            scene=self.w.viewport.scene;old_unit=dict(scene.units);old_style=dict(scene.dimension_style)
+            ensure_mm(scene)
+            if old_unit!=scene.units or old_style!=scene.dimension_style:
+                scene.version+=1;self.content_base=scene.content_version
+                if self.project is not None:self.project.checkpoint(self)
             pending=[k for k in CATEGORIES if report[k]['pending']]
             self.last_sync_ok=True;self.baseline=current
             self._save_selective({'applied':[],'pending':pending,'blocked':{}})
@@ -205,11 +260,13 @@ class RealtimeLink:
     def _reverse(self,*args,**kwargs):return self.request_connected()
     def request_reconcile(self):
         self.log("단방향 연결에는 3D → 2D 역연동 또는 복구 재적용이 없습니다.")
-    def request_sync(self,selected=None):
+    def request_sync(self,selected=None,*,selective=False):
         if self.selection_dialog is not None:
             self.selection_dialog.raise_();self.selection_dialog.activateWindow();return
-        self.requested_selection=None if selected is None or isinstance(selected,bool) else set(selected)
         if self.baseline is None or self.future is not None or self.paused or self.commit_uncertain:return
+        if selective and selected is None:self.requested_selection=None
+        elif selected is None or isinstance(selected,bool):self.requested_selection=set(ALL)
+        else:self.requested_selection=set(selected)
         if self.w._doc is not self.doc:self.stop('연결한 3D 문서 탭을 선택하세요.');return
         self.request_id+=1
         self.last_sync_ok=False
@@ -252,6 +309,7 @@ class RealtimeLink:
         vp=self.w.viewport;vp.setUpdatesEnabled(False)
         try:
             self.managed,change=apply_forward(scene,delta,self.managed,self.recipes)
+            ensure_mm(scene)
             vp.history.clear();vp.inference.reset()
         finally:vp.setUpdatesEnabled(True)
         vp.update();self.w.layers_dock.on_scene_changed()
@@ -272,8 +330,8 @@ class RealtimeLink:
                 if callback:callback()
                 return
             if self.selection_dialog is not None:
-                marker=self.run/'manual-sync.request'
-                if marker.is_file():
+                marker=next((self.run/name for name in ('manual-sync.request','manual-selective-sync.request') if (self.run/name).is_file()),None)
+                if marker is not None:
                     try:marker.unlink()
                     except OSError:return
                     self.selection_dialog.raise_();self.selection_dialog.activateWindow()
@@ -292,11 +350,11 @@ class RealtimeLink:
                     self._submit('levels',self._levels_preview);self.log('층 구성 검토 미리보기 생성 중…')
                 else:self.log('연결한 3D 도면을 선택하세요.')
                 return
-            marker=self.run/'manual-sync.request'
-            if marker.is_file() and not self.paused:
+            marker=next((self.run/name for name in ('manual-sync.request','manual-selective-sync.request') if (self.run/name).is_file()),None)
+            if marker is not None and not self.paused:
                 try:marker.unlink()
                 except OSError:return
-                self.request_sync()
+                self.request_sync(selective=marker.name=='manual-selective-sync.request')
             return
         if not self.future.done():return
         job=self.future;phase=self.phase;self.future=None;self.phase=None;self.busy=False
@@ -360,7 +418,7 @@ class RealtimeLink:
             started=time.perf_counter();change=self._apply_local(scene,delta)
             stats['gui_apply_s']=time.perf_counter()-started;stats['elapsed_s']=time.perf_counter()-self.started
             self.approved=approved
-            self._commit(current,plan,delta,stats,'2D → 3D 선택 동기화',change);self.last_sync_ok=True
+            self._commit(current,plan,delta,stats,'2D → 3D 전체 동기화' if self.last_selection==ALL else '2D → 3D 선택 동기화',change);self.last_sync_ok=True
         except Exception as ex:
             (self.run/'link-error.log').write_text(traceback.format_exc(),encoding='utf8')
             self.log('2D → 3D 동기화 중지 · 3D 작업본 보존: '+str(ex))

@@ -2,6 +2,7 @@ from __future__ import annotations
 import json, socket, hashlib, time, math, os
 from pathlib import Path
 from dataclasses import dataclass
+from .saved_project import norm as normalize_document_path
 
 def digest(value):
     return hashlib.sha256(json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()).hexdigest()
@@ -9,7 +10,7 @@ def digest(value):
 class CadConnection:
     def __init__(self,port,token_path,document):
         self.port=int(port);self.token=Path(token_path).read_text(encoding='utf-8-sig').strip()
-        self.document=os.path.normcase(os.path.abspath(document))
+        self.document=normalize_document_path(document)
         self.seq=0;self.sock=None;self.reader=None;self.has_compact=False;self._forward_only=False;self.trace=Path(document).parent/"rpc-timings.jsonl"
     def protect_forward_only(self):
         self._forward_only=True
@@ -42,7 +43,7 @@ class CadConnection:
     def snapshot(self):
         a=self.call('drawing.inspect',{'entities':True,'limit':20001})
         path=a.get('path')
-        if not path or os.path.normcase(os.path.abspath(path))!=self.document:
+        if not path or normalize_document_path(path)!=self.document:
             raise RuntimeError('연결한 도면이 아닙니다. 연결 도면 탭을 선택하세요.')
         if a.get('space')!='Model' or a.get('blockEditor'):
             raise RuntimeError('모형 공간에서만 연동합니다.')

@@ -11,6 +11,7 @@ from PySide6.QtGui import QAction
 from .live_sync import CadConnection
 from .update_addon import compatible_cad,PROTOCOL
 from .realtime_link import RealtimeLink
+from .saved_project import SavedProject,clean_path
 
 def free_port():
     with socket.socket() as s:
@@ -80,7 +81,7 @@ def verify_peer_image(pid, cli):
 
 def peer_folder():return Path(os.environ['LOCALAPPDATA'])/'DAStudio'/'CadPeers'
 
-def choose_peer(source,trace,cli):
+def choose_peer(source,trace,cli,requested=None):
     """Reuse exactly the authenticated CAD peer whose active DWG is the source."""
     def read_peer(path):
         data=json.loads(path.read_text(encoding='utf8'))
@@ -92,7 +93,7 @@ def choose_peer(source,trace,cli):
             raise ValueError("Incompatible CAD peer protocol")
         verify_peer_image(peer.pid,cli)
         return peer,port
-    pid=os.environ.get('DASTUDIO_EXISTING_CAD_PID');port=os.environ.get('DASTUDIO_EXISTING_CAD_PORT')
+    pid,port=requested if requested is not None else (os.environ.get('DASTUDIO_EXISTING_CAD_PID'),os.environ.get('DASTUDIO_EXISTING_CAD_PORT'))
     if pid or port:
         try:
             peer,actual=read_peer(peer_folder()/f'{int(pid)}.json')
@@ -120,7 +121,7 @@ def choose_peer(source,trace,cli):
     if len(candidates)>1:raise RuntimeError('같은 도면이 여러 DAcad 창에 열려 있습니다. 원하는 DAcad 메뉴에서 연결하세요.')
     raise RuntimeError('선택한 원본 도면을 DAcad에서 먼저 여세요. DAcad를 추가로 실행하지 않습니다.')
 
-def launch(window,cli,src=None):
+def launch(window,cli,src=None,requested=None):
     """User picks a source and a new working filename. Existing originals stay untouched."""
     if getattr(window,'_dastudio_session',None) is not None:
         QMessageBox.information(window,"DA Studio","이 창은 이미 연결 준비 중이거나 연결되어 있습니다. 다른 연결은 새 창에서 시작하세요.");return
@@ -135,12 +136,28 @@ def launch(window,cli,src=None):
     if getattr(window,'_dastudio_picker',None) is not None:
         picker=window._dastudio_picker;picker.show();picker.raise_();picker.activateWindow();return
     if src is None:
-        pick_file(window,'DA Studio 원본 도면 선택','',False,'CAD (*.dwg *.dxf)',lambda text:launch(window,cli,Path(text)))
+        pick_file(window,'DA Studio 원본 도면 선택','',False,'CAD (*.dwg *.dxf)',lambda text:launch(window,cli,Path(text),requested=requested))
         return
     try:
-        src=Path(src).resolve(strict=True)
+        src=Path(clean_path(Path(src).resolve(strict=True)))
         if not src.is_file() or src.suffix.lower() not in ('.dwg','.dxf'):raise ValueError("DWG/DXF 도면을 선택하세요.")
-        pick_file(window,'DA Studio 작업 사본 저장',str(src.with_name(src.stem+"-연동"+src.suffix)),True,f"CAD (*{src.suffix.lower()})",lambda text:connect_copy(window,cli,src,text))
+        project=SavedProject.find(src)
+        if project is not None:
+            project.read_state();project.backup("reconnect")
+            session=Session(window,cli,project.copy,project.run,source=project.source,requested=requested,project=project,resume_project=True)
+            window._dastudio_session=session;session.start();return
+        # A pre-update linked working drawing has no new-format registry. Offer
+        # one explicit migration, never silently overwrite or guess its 3D file.
+        legacy_dirs=[d for d in src.parent.glob(src.stem+"-DAStudio-*") if d.is_dir() and any(d.glob("mapping-*.json"))]
+        if src.with_suffix(".igz").is_file() or legacy_dirs:
+            same=src.with_suffix(".igz")
+            candidates=[p for d in legacy_dirs for p in d.glob("연결종료-보존-*.igz")]
+            existing=same if same.is_file() else (max(candidates,key=lambda f:f.stat().st_mtime) if candidates else next((d/"linked-0001.igz" for d in legacy_dirs if (d/"linked-0001.igz").is_file()),None))
+            answer=QMessageBox.question(window,"기존 연동 프로젝트","이 DWG와 이전에 저장한 IGZ를 계속 사용하시겠습니까?\n처음 한 번만 기존 IGZ를 선택합니다. 원본은 백업합니다.")
+            if answer==QMessageBox.Yes:
+                pick_file(window,"기존 DASketch IGZ 선택",str(existing or src.with_suffix(".igz")),False,"DASketch (*.igz)",lambda text:adopt_copy(window,cli,src,text,requested))
+                return
+        pick_file(window,'DA Studio 작업 사본 저장' ,str(src.with_name(src.stem+"-연동"+src.suffix)),True,f"CAD (*{src.suffix.lower()})",lambda text:connect_copy(window,cli,src,text,requested=requested))
     except Exception as e:QMessageBox.warning(window,"DA Studio",str(e))
 
 def pick_file(window,title,path,save,filters,callback):
@@ -164,20 +181,38 @@ def pick_file(window,title,path,save,filters,callback):
     dialog.finished.connect(finished)
     dialog.show();dialog.raise_();dialog.activateWindow()
 
-def connect_copy(window,cli,src,txt):
+def connect_copy(window,cli,src,txt,requested=None):
     try:
         dest=Path(txt).resolve()
         if dest.suffix.lower()!=src.suffix.lower():dest=dest.with_suffix(src.suffix.lower())
+        if dest.with_suffix(".igz").exists():raise ValueError("동일 이름의 기존 IGZ가 있습니다. 새 프로젝트는 다른 이름으로 지정하세요.")
         if dest==src or dest.exists():raise ValueError("새 작업 사본 이름을 선택하세요. 기존 파일은 변경하지 않습니다.")
         if not dest.parent.is_dir():raise ValueError("저장 폴더가 없습니다.")
         if src.stat().st_size>100*1024*1024:raise ValueError("100MB 이하 DWG/DXF만 연결할 수 있습니다.")
         run=dest.parent/(dest.stem+"-DAStudio-"+uuid.uuid4().hex[:8]);run.mkdir()
         _copy(src,dest)
     except Exception as e:QMessageBox.warning(window,"DA Studio",str(e));return
-    session=Session(window,cli,dest,run,source=src);window._dastudio_session=session;session.start()
+    project=SavedProject(src,dest,run)
+    session=Session(window,cli,dest,run,source=src,requested=requested,project=project);window._dastudio_session=session;session.start()
+
+def adopt_copy(window,cli,src,txt,requested=None):
+    try:
+        selected=Path(txt).resolve(strict=True);same=src.with_suffix(".igz")
+        if selected.suffix.lower()!=".igz" or not selected.is_file():raise ValueError("기존 IGZ 파일을 선택하세요.")
+        # Existing IGZ is never overwritten by adoption. If selected elsewhere,
+        # make a named working copy beside the selected DAcad working DWG.
+        if same.exists() and not os.path.samefile(selected,same):raise ValueError("같은 이름의 IGZ가 있습니다. 이 파일을 선택하거나 별도 작업 이름을 사용하세요.")
+        run=src.parent/(src.stem+"-DAStudio-"+uuid.uuid4().hex[:8]);run.mkdir()
+        project=SavedProject(src,src,run,adopted=True)
+        if not same.exists():_copy(selected,same)
+        project.backup("legacy-adopt")
+        session=Session(window,cli,src,run,source=src,requested=requested,project=project,adopt_project=True)
+        window._dastudio_session=session;session.start()
+    except Exception as ex:QMessageBox.warning(window,"DA Studio",str(ex))
 
 class Session:
-    def __init__(self,w,cli,copy,run,source=None):
+    def __init__(self,w,cli,copy,run,source=None,requested=None,project=None,resume_project=False,adopt_project=False):
+        self.requested=requested;self.project=project;self.resume_project=resume_project;self.adopt_project=adopt_project
         self.w=w;self.cli=Path(cli);self.copy=Path(copy);self.source=Path(source) if source is not None else self.copy;self.run=Path(run);self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="DAStudioStart")
         self.link=None;self.cad=None;self.proc=None;self.cancelled=False;self.future=None;self.disconnect_pending=False
         self.parked=False;self.lease_path=None;self.lease_request=None;self.last_lease_touch=0.
@@ -191,7 +226,11 @@ class Session:
         self.future=self.pool.submit(self._start_cad);self.timer.start()
     def _start_cad(self):
         # Both installed and isolated hosts reuse the existing CAD process.
-        self.proc,port=choose_peer(self.source,self.run/'peer-probe.jsonl',self.cli)
+        probe=self.copy if self.resume_project and self.requested is None else self.source
+        if self.resume_project and self.requested is None:
+            try:self.proc,port=choose_peer(probe,self.run/'peer-probe.jsonl',self.cli,self.requested)
+            except RuntimeError:self.proc,port=choose_peer(self.source,self.run/'peer-probe.jsonl',self.cli,self.requested)
+        else:self.proc,port=choose_peer(probe,self.run/'peer-probe.jsonl',self.cli,self.requested)
         self.pointer=peer_folder()/f'{self.proc.pid}.run.json'
         token=Path(os.environ["LOCALAPPDATA"])/f'cadcraft-control-{port}.token'
         for _ in range(100):
@@ -211,7 +250,7 @@ class Session:
             raise RuntimeError('Unsupported CAD control protocol')
         if info.get('running') or info.get('dirty') or info.get('blockEditor'):
             raise RuntimeError('DAcad에서 현재 명령을 완료하고 도면을 저장하세요.')
-        if not info.get('path') or not os.path.samefile(info['path'],self.source):
+        if not info.get('path') or not any(os.path.samefile(info['path'],p) for p in ([self.source,self.copy] if self.resume_project else [self.source])):
             raise RuntimeError('DAcad에서 연결을 요청한 원본 도면을 먼저 활성화하고 다시 연결하세요.')
         if self.pointer.exists():
             try:
@@ -227,7 +266,7 @@ class Session:
                 json.dump(data,f,ensure_ascii=False)
         except FileExistsError:
             raise RuntimeError('다른 DASketch 창이 먼저 연결되었습니다. 기존 창을 확인하세요.')
-        self.cad.call('app.open',{'path':str(self.copy)})
+        if not os.path.samefile(info['path'],self.copy):self.cad.call('app.open',{'path':str(self.copy)})
         # Click only the exact new working-copy tab, never dismiss other user prompts.
         for _ in range(30):
             if self.cancelled:raise RuntimeError("연동 취소")
@@ -256,6 +295,17 @@ class Session:
             if self.start_phase=='connect':
                 self.initial_snap,self.initial_plan,self.initial_commands=self.future.result()
                 if not self.cad.has_compact:raise RuntimeError("DAcad 1.7.2+ 정식 설치가 필요합니다.")
+                if self.adopt_project:
+                    from .fast_scene import build_delta
+                    self.initial_approvals=self.project.prior_approvals(self.initial_plan)
+                    self.start_phase="adopt-build";self.future=self.pool.submit(build_delta,self.initial_plan,self.initial_approvals);self.timer.start();return
+                if self.resume_project:
+                    self.link=RealtimeLink(self.w,self.cad,self.run);self.link.project=self.project
+                    self.link.restore_project(self.initial_snap,self.project.read_state())
+                    self.link.disconnect_callback=self.confirm_disconnect;self.link.disconnect_action.setEnabled(True)
+                    self.clear_requests();self.write_active();self.publish_lease('active')
+                    self.start_phase='restored';self.link.timer.start();self.lifecycle.start()
+                    return
                 from .complex_ui import ReviewDialog
                 self.review=ReviewDialog(self.initial_plan,self.w)
                 self.review.setWindowModality(Qt.NonModal);self.review.setModal(False)
@@ -264,8 +314,10 @@ class Session:
                 self.w.statusBar().showMessage('DA Studio: 변환 검토 창에서 확인하세요. 창 이동 및 종료 가능')
                 return
             delta=self.future.result()
-            self.link=RealtimeLink(self.w,self.cad,self.run)
-            self.link.preview(self.initial_snap,initial=True,plan_override=self.initial_plan,approvals_override=self.initial_approvals,delta_override=delta,commands_override=self.initial_commands)
+            self.link=RealtimeLink(self.w,self.cad,self.run);self.link.project=self.project
+            if self.adopt_project:
+                self.link.adopt_project(self.initial_snap,self.initial_plan,self.initial_approvals,delta)
+            else:self.link.preview(self.initial_snap,initial=True,plan_override=self.initial_plan,approvals_override=self.initial_approvals,delta_override=delta,commands_override=self.initial_commands)
             self.link.disconnect_callback=self.confirm_disconnect
             self.link.disconnect_action.setEnabled(True)
             self.write_active();self.publish_lease('active')
@@ -276,7 +328,7 @@ class Session:
             self.disconnect()
             QMessageBox.warning(self.w,"DA Studio",str(ex)+"\n작업 사본은 저장되어 있으며 DAcad에서 직접 열 수 있습니다.")
         finally:
-            if self.start_phase!='connect' or self.cancelled:self.pool.shutdown(wait=False,cancel_futures=True)
+            if self.start_phase not in ('connect','adopt-build') or self.cancelled or (self.start_phase=='adopt-build' and self.future.done()):self.pool.shutdown(wait=False,cancel_futures=True)
     def finish_review(self,result):
         if self.cancelled:return
         dialog=self.review;self.review=None
@@ -304,7 +356,7 @@ class Session:
             except OSError:return
             self.last_lease_touch=time.monotonic()
     def clear_requests(self):
-        for name in ('manual-sync.request','manual-disconnect.request','manual-levels.request'):
+        for name in ('manual-sync.request','manual-selective-sync.request','manual-disconnect.request','manual-levels.request'):
             (self.run/name).unlink(missing_ok=True)
         for p in self.run.glob('manual-focus-L*.request'):p.unlink(missing_ok=True)
     def park(self):
@@ -338,6 +390,7 @@ class Session:
                 raise RuntimeError('기존 DAcad 작업 도면 탭에서 명령을 완료하세요.')
         except Exception as ex:
             self.w.statusBar().showMessage('재연결 대기: '+str(ex),8000);return
+        if self.project is not None:self.project.backup('reconnect');self.project.checkpoint(self.link,backup=False)
         self.clear_requests();self.write_active()
         self.parked=False;self.w._dastudio_session=self
         if getattr(self.w,'_dastudio_parked_session',None) is self:self.w._dastudio_parked_session=None
@@ -349,6 +402,8 @@ class Session:
         from formats import igz
         link=self.link
         if link.doc not in self.w._documents:return
+        if self.project is not None and link.doc.same_file(self.project.igz):
+            self.project.checkpoint(link);link.log('기존 연동 IGZ 저장 및 백업 완료');return
         out=self.run/f"연결종료-보존-{datetime.now().strftime('%H%M%S%f')}.igz"
         igz.save_scene(link.doc.viewport.scene,out)
         if not out.is_file() or out.stat().st_size==0:raise RuntimeError("3D 검수본 저장 실패")

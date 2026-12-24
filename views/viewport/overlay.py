@@ -741,11 +741,19 @@ class OverlayMixin:
             # Lines are hidden where solid geometry sits in front of them, so a
             # dimension reads as part of the model instead of floating over it.
             # Each 3D segment is sampled and only its visible runs are drawn.
+            # Linked planar CAD annotation is a separate reference overlay;
+            # render it over the 3D walls instead of hiding it below scene geometry.
+            cad_overlay=bool(getattr(dim,"cad_source_id",None))
+            def segment(a,b):
+                if cad_overlay:
+                    u,v=self._world_to_pixel(a),self._world_to_pixel(b)
+                    if u is not None and v is not None:painter.drawLine(QPointF(*u),QPointF(*v))
+                else:self._draw_occluded_segment(painter,a,b)
             painter.setPen(QPen(ink, 1.0))
-            self._draw_occluded_segment(painter, dim.a, ap)      # extension
-            self._draw_occluded_segment(painter, dim.b, bp)
+            segment(dim.a,ap)
+            segment(dim.b,bp)
             painter.setPen(QPen(ink, 1.5))
-            self._draw_occluded_segment(painter, ap, bp)         # dimension line
+            segment(ap,bp)
             # The ends, in screen space, drawn only where the end point
             # itself is visible: filled arrows pointing outward (the
             # document's default), oblique ticks, or nothing.
@@ -754,7 +762,7 @@ class OverlayMixin:
             if ln > 1e-6 and ends != "none":
                 ux, uy = dx / ln, dy / ln
                 for (cx, cy), w, sign in ((pap, ap, 1.0), (pbp, bp, -1.0)):
-                    if self._occluded_on_screen(w):
+                    if not cad_overlay and self._occluded_on_screen(w):
                         continue
                     if ends == "tick":
                         # 45° to the line, «/» on a horizontal one, as on
@@ -782,7 +790,7 @@ class OverlayMixin:
             # point is behind the solid.
             mid_world = dim.midpoint()
             mid = self._world_to_pixel(mid_world)
-            if mid is not None and not self._occluded_on_screen(mid_world):
+            if mid is not None and (cad_overlay or not self._occluded_on_screen(mid_world)):
                 text = dim.display_text(
                     self._format_dim_value(dim.value(), style))
                 transform = dimension_text_transform(self, dim, mid, style, (ap, bp))

@@ -231,6 +231,8 @@ class _Check(QObject):
                 bar.clearMessage()
         self.deleteLater()
         settings = QSettings()
+        badges=getattr(self.window,"_help_update_badges",None)
+        if badges:badges.apply("sketch",self.current,None if error or not release else release.version)
         if error:
             if not self.quiet:
                 QMessageBox.warning(self.window, tr("Updates"), tr(
