@@ -15,6 +15,26 @@ import os
 import sys
 from pathlib import Path
 
+# Adjacent isolated DA Studio test pair uses only its own profile, never user settings.
+def _test_pair_root():
+    if not getattr(sys,"frozen",False):return None
+    exe=Path(sys.executable).resolve()
+    if len(exe.parents)<4 or exe.parents[1].name!="versions" or exe.parents[2].name!="DASketch":return None
+    root=exe.parents[3];marker=root/"DAStudio-pair.json"
+    if not marker.is_file():return None
+    import json
+    try:
+        cfg=json.loads(marker.read_text(encoding="utf-8-sig"))
+        if cfg.get("mode")=="isolated-test" and cfg.get("sketch_version")==exe.parent.name:return root
+    except (OSError,ValueError):pass
+    raise RuntimeError("Invalid isolated DA Studio test pair")
+_TEST_PAIR=_test_pair_root()
+if _TEST_PAIR is not None:
+    profile=_TEST_PAIR/"test-profile"
+    for var,name in (("APPDATA","AppData"),("LOCALAPPDATA","LocalAppData"),("TEMP","Temp"),("TMP","Temp")):
+        folder=profile/name;folder.mkdir(parents=True,exist_ok=True);os.environ[var]=str(folder)
+    os.environ["DASTUDIO_ISOLATED_PAIR"]="1"
+
 # Before any thread allocates (see core.malloc_arenas).
 from core import malloc_arenas
 malloc_arenas.limit()
@@ -44,6 +64,11 @@ from PySide6.QtCore import (QEvent, QLibraryInfo, QSettings, Qt,
                             QTranslator)
 from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtWidgets import QApplication
+if _TEST_PAIR is not None:
+    config=profile/"QtSettings";config.mkdir(parents=True,exist_ok=True)
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    for scope in (QSettings.Scope.UserScope,QSettings.Scope.SystemScope):
+        QSettings.setPath(QSettings.Format.IniFormat,scope,str(config))
 
 from core import i18n
 

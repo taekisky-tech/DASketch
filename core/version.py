@@ -4,7 +4,7 @@
 
 from core.brand import APP_NAME, PROJECT_URL
 
-__version__ = "1.3.1"
+__version__ = "1.3.2"
 
 #: What this program calls itself when it asks a server for something.
 #: Not decoration: Cloudflare answers 403 to Python's default

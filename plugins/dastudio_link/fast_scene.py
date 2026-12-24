@@ -36,12 +36,14 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
         raise ValueError('Invalid height assumptions')
     scene=Scene();objects=[];approved=approved_openings or {}
     walls=plan['walls'];colls=plan['columns'];wall_union=unary_union([Polygon(x['polygon_mm']) for x in walls])
-    def group(obj,maker,layer,color,part='',role=None,z0=0,z1=0,recipe=None):
+    def group(obj,maker,layer,color,part='',role=None,z0=0,z1=0,recipe=None,source_override=None):
+        geo_src=source_override if source_override is not None else src
         role=role or obj['role'];hs=obj['source_handles'];gid=ident(role,hs,part or obj['id'])
         if gid in new:raise ValueError('duplicate group identity')
         key=fp([recipe,role,layer,color,part,z0,z1,origin])
         meta={k:v for k,v in obj.items() if k!='polygon_mm'}
-        meta.update(id=gid,role=role,source_handles=hs,source_geometry_fingerprints={h:src[h]['fingerprint'] for h in hs},source_bounds_mm=bounds([p for h in hs for p in points(src[h]['geometry'])]),model_bounds_mm=bounds(obj['polygon_mm'])+[z0,z1],source_origin_mm=origin,height_assumed=True,design_layer=layer)
+        meta.update(id=gid,role=role,source_handles=hs,source_geometry_fingerprints={h:geo_src[h]['fingerprint'] for h in hs},source_bounds_mm=bounds([p for h in hs for p in points(geo_src[h]['geometry'])]),model_bounds_mm=bounds(obj['polygon_mm'])+[z0,z1],source_origin_mm=origin,height_assumed=True,design_layer=layer)
+        if plan.get('scope'):meta.update(floor_id=plan['scope']['floor_id'],building_id=plan['scope']['building_id'],sheet_key=plan['scope']['sheet_key'])
         if old.get(gid)==key:
             m=Mesh();reused.add(gid)
         else:
@@ -57,12 +59,29 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
         objects.append(meta);return g
     accepted=[(o,approved[o['id']]) for o in plan['openings'] if approved.get(o['id']) in ('door','window')]
     gap_polys=[Polygon(o['polygon_mm']) for o,role in accepted]
-    wall_base=wall_union.difference(unary_union(gap_polys));merged_footprint=unary_union([wall_base,*gap_polys])
-    for p in polygons(merged_footprint):
+    if 'wall_gap_envelope' in plan:
+        envelope=unary_union([wall_union,*[Polygon(p) for p in plan['wall_gap_envelope']]])
+        deferred=[Polygon(o['polygon_mm']) for o in plan['openings'] if approved.get(o['id']) not in ('door','window') and o.get('confidence') in ('matched-gap+symbol-review','explicit-tagged-room-opening')]
+        wall_base=envelope.difference(unary_union([*gap_polys,*deferred]))
+    else:
+        wall_base=wall_union.difference(unary_union(gap_polys))
+    merged_footprint=unary_union([wall_base,*gap_polys])
+    # A native hatch can contain several disconnected regions with the same handle.
+    # Use a deterministic component ordinal only for repeated source-handle sets.
+    from collections import Counter
+    components=[]
+    for p in sorted(polygons(merged_footprint),key=lambda g:(tuple(g.bounds),pk(g))):
         related=[o for o in walls if Polygon(o['polygon_mm']).intersection(p).area>.01]
         la=[(o,role) for o,role in accepted if Polygon(o['polygon_mm']).intersection(p).area>.01]
         related.extend(o for o,role in la);hs=sorted({h for o in related for h in o['source_handles']})
-        obj=dict(id=ident('wall',hs),role='wall',source_handles=hs,source_cad_layers=sorted({src[h]['layer'] for h in hs}),polygon_mm=list(p.exterior.coords)[:-1],confidence='union-of-reviewed-wall-candidates',editable='read-only')
+        components.append((p,la,hs))
+    multiplicity=Counter(tuple(hs) for _,_,hs in components)
+    sequence=Counter()
+    for p,la,hs in components:
+        source_key=tuple(hs);ordinal=sequence[source_key];sequence[source_key]+=1
+        token=f'component-{ordinal}' if multiplicity[source_key]>1 else ''
+        part_for=lambda j:f'{token}:{j}' if token else str(j)
+        obj=dict(id=ident('wall',hs,token),role='wall',source_handles=hs,source_cad_layers=sorted({src[h]['layer'] for h in hs}),polygon_mm=list(p.exterior.coords)[:-1],confidence='union-of-reviewed-wall-candidates',editable='read-only')
         if la:
             footprints=list(polygons(p.intersection(wall_base)))
             spec=[(g,0,a['wall'],[],'base') for g in footprints]
@@ -72,7 +91,7 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
                     if hi>lo:spec.append((gp,lo,hi,[],o['id']))
             family=fp([obj['id'],pk(p),[(pk(g),lo,hi) for g,lo,hi,_,_ in spec],origin])
             count=oldfam.get(family)
-            known=count is not None and all(ident('wall',hs,str(j)) in old for j in range(count))
+            known=count is not None and all(ident('wall',hs,part_for(j)) in old for j in range(count))
             if known:
                 pieces=None
             else:
@@ -82,7 +101,7 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
                 def maker(j=j):
                     if pieces is None:raise RuntimeError('cache miss with no mesh builder')
                     return pieces[j]
-                group(obj,maker,'A-WALL 벽체',[.83,.84,.86],str(j),z1=a['wall'],recipe=[family,j])
+                group(obj,maker,'A-WALL 벽체',[.83,.84,.86],part_for(j),z1=a['wall'],recipe=[family,j])
         else:
             group(obj,lambda:poly_mesh(orient(p,sign=1),0,a['wall']),'A-WALL 벽체',[.83,.84,.86],z1=a['wall'],recipe=pk(p))
     for o in colls:
@@ -102,6 +121,10 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
         recipe=[axis,start,end,b,B,z,Z]
         group(o,lambda:mesh_cells(axis,mid-depth/2,mid+depth/2,ae,ze,occupied),layer,color,'frame',role=role+'_frame',z0=z,z1=Z,recipe=recipe)
         group(o,lambda:mesh_cells(axis,mid-4,mid+4,[start+f,end-f],[z+f,Z-f],{(0,0)}),layer,[.35,.73,.88] if z else [.54,.4,.25],'panel',role=role+'_panel',z0=z+f,z1=Z-f,recipe=recipe)
+    for slab in plan.get('floors',[]):
+        poly=orient(Polygon(slab['polygon_mm']),sign=1)
+        z1=slab['top_mm'];z0=z1-slab['thickness_mm']
+        group(slab,lambda:poly_mesh(poly,z0,z1),'A-FLOOR 바닥판',[.68,.70,.72],z0=z0,z1=z1,recipe=[pk(poly),z0,z1])
     review=plan['reviews']+[o for o in plan['openings'] if o['id'] not in approved or approved[o['id']] not in ('door','window')]
     for o in review:
         recipe=[o['polygon_mm'],[(h,src[h]['fingerprint']) for h in o['source_handles']]]
@@ -132,7 +155,19 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
             m.add_face([QVector3D((cx+dx)/1000,(cy+dy)/1000,.01) for dx,dy in [(-r,0),(0,-r),(r,0),(0,r)]])
             group(ro,lambda:m,'A-REVIEW 확인 필요',[.95,.45,.15],role='review',recipe=recipe)
         else:objects.append({**o,'model_bounds_mm':None,'editable':'read-only','reference_only':True})
+    # Source drawing is a separate locked, non-printing 2D overlay; never a wall or a reverse-edit target.
+    from .drawing_reference import LAYER,COLOR,prepare as drawing_prepare,make_mesh
+    supported,omitted,segments=drawing_prepare(plan)
+    drawing_src=plan.get('drawing_source_entities',src)
+    if segments:
+        hs=sorted(supported);ps=[p for seg in segments for p in seg]
+        ref=dict(id=ident('drawing_reference',hs),role='drawing_reference',source_handles=hs,source_cad_layers=sorted({drawing_src[h]['layer'] for h in hs}),polygon_mm=ps,confidence='native-2d-reference',editable='read-only',reference_only=True)
+        recipe=[(h,drawing_src[h]['fingerprint']) for h in hs]
+        g=group(ref,lambda:make_mesh(segments),LAYER,COLOR,recipe=recipe,z0=2,z1=2,source_override=drawing_src)
+        g.name='2D 원본 도면 참조';g.locked=True
+        ly=scene.layer(LAYER);ly.locked=True;ly.printable=False
     result={k:v for k,v in plan.items() if k not in ('walls','columns','openings','reviews')}
+    result.update(drawing_reference_layer=LAYER,drawing_reference_handles=supported,drawing_reference_unsupported_handles=omitted,drawing_reference_segment_count=len(segments))
     result.update(coplanar_visible_edges=0,objects=objects,preview_group_count=len(scene.groups),review_count=len(review),approved_opening_count=len(accepted),wall_candidate_count=len(walls),column_candidate_count=len(colls))
     return Delta(scene,result,new,newfam,reused,rebuilt,time.perf_counter()-t)
 

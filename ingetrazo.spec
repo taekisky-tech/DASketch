@@ -130,6 +130,7 @@ for _plat, _names in _DWG_FILES.items():
 # ── Hidden imports ───────────────────────────────────────────────────────────
 hiddenimports = ['concurrent.futures.thread', 'socket', 'uuid', 'ctypes', 'shapely',
     # Qt submodules sometimes missed by static analysis.
+    'PySide6.QtSvg',
     'PySide6.QtOpenGL',
     'PySide6.QtOpenGLWidgets',
     'PySide6.QtNetwork',        # tile/DEM fetch (georef)

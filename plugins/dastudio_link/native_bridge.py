@@ -1,7 +1,6 @@
 """Read native DWG using the supported installed DAcad CLI."""
 import subprocess, os, json, hashlib, tempfile, threading, queue
 from pathlib import Path
-from . import bridge
 
 def read_native(path, cli):
  path=Path(path).resolve()
@@ -47,38 +46,3 @@ def read_native(path, cli):
    try: p.wait(timeout=3)
    except subprocess.TimeoutExpired:
     p.kill();p.wait()
-def rectangle(e):
- g=e["geometry"];assert g["type"]=="lwPolyline" and g["closed"] and len(g["vertices"])==4
- assert all(v["bulge"]==0 for v in g["vertices"]) and abs(g["elevation"])<1e-6
- pts=[(v["p"]["x"],v["p"]["y"]) for v in g["vertices"]]
- xs,ys=zip(*pts);b=(min(xs),min(ys),max(xs),max(ys))
- assert set(pts)=={(b[0],b[1]),(b[2],b[1]),(b[2],b[3]),(b[0],b[3])}
- return b
-def decode_native(path, cli):
- es,layers=read_native(path, cli);w={};o={}
- for e in es:
-  layer=e["layer"];m=bridge.WALL_RE.fullmatch(layer);n=bridge.OPEN_RE.fullmatch(layer)
-  if not (m or n):continue
-  l=layers[layer];visible=l.get("on",True) and not l.get("frozen",False)
-  if m:
-   k,height=m.groups();v=w.setdefault(k,{"height":int(height),"parts":[],"source_layer":layer,"source_visible":visible})
-   assert v["height"]==int(height);v["parts"].append(rectangle(e))
-  if n:
-   k,wall,height,sill=n.groups();assert k not in o
-   o[k]={"wall":wall,"height":int(height),"sill":int(sill),"bounds":rectangle(e),"source_layer":layer,"source_visible":visible}
- assert set(w)=={"W01","W02","W03","W04"} and set(o)=={"D01","N01"}
- for k,v in w.items():
-  parts=v["parts"];b=(min(a[0] for a in parts),min(a[1] for a in parts),max(a[2] for a in parts),max(a[3] for a in parts));v["bounds"]=b
-  x,y,X,Y=b;axis="x" if X-x>Y-y else "y";v["axis"]=axis;lo,hi=(x,X) if axis=="x" else (y,Y);t=Y-y if axis=="x" else X-x
-  assert t>0 and t<=500;v["thickness"]=t
-  ranges=[]
-  for q in parts:
-   assert (q[1],q[3])==(y,Y) if axis=="x" else (q[0],q[2])==(x,X)
-   ranges.append((q[0],q[2]) if axis=="x" else (q[1],q[3]))
-  for id,p in o.items():
-   if p["wall"]!=k:continue
-   q=p["bounds"];assert (q[1],q[3])==(y,Y) if axis=="x" else (q[0],q[2])==(x,X)
-   a,A=(q[0],q[2]) if axis=="x" else (q[1],q[3]);assert lo<a<A<hi and 0<=p["sill"]<p["sill"]+p["height"]<v["height"];p["width"]=A-a;p["start"]=a;p["end"]=A
-   ranges.append((a,A))
-  ranges.sort();assert ranges[0][0]==lo and ranges[-1][1]==hi and all(a[1]==b[0] for a,b in zip(ranges,ranges[1:])),(k,ranges)
- return w,o

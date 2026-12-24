@@ -1,17 +1,28 @@
 """Independent DASketch / DAcad room conversion."""
-import os, tempfile, shutil
+import os, tempfile, shutil, sys, json
 from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFileDialog,QMessageBox,QToolBar
-from . import bridge
-from .native_bridge import decode_native
-from .wall_union import merge_tagged
-REQUIRED="1.7.1"
-SUPPORTED=("1.7.0","1.7.1")
+from .update_addon import selected_version,open_update
+DASTUDIO_ADDON_VERSION=selected_version()
+from .toolbar_icons import configure,decorate
+REQUIRED="1.7.2"
+SUPPORTED=("1.7.0","1.7.1","1.7.2")
 def locate_cli():
  import winreg
  candidates=[]
+ if getattr(sys,'frozen',False):
+  exe=Path(sys.executable).resolve()
+  if len(exe.parents)>=4 and exe.parent.name=='1.3.2' and exe.parents[1].name=='versions' and exe.parents[2].name=='DASketch':
+   root=exe.parents[3];marker=root/'DAStudio-pair.json'
+   if marker.is_file():
+    try:
+     cfg=json.loads(marker.read_text(encoding='utf-8-sig'));directory=root/'DAcad';cli=directory/'cadcraft-cli.exe'
+     if cfg.get('mode')=='isolated-test' and cfg.get('cad_version')==REQUIRED and cfg.get('sketch_version')=='1.3.2' and cli.is_file() and (directory/'DAcad.exe').is_file() and (directory/'portable.txt').is_file() and (directory/'version.txt').read_text(encoding='utf-8-sig').strip()==REQUIRED:return cli
+    except (OSError,ValueError):pass
+    return None
+
  try:
   with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r"Software\DAcad") as k:
    candidates.append(Path(winreg.QueryValueEx(k,"InstallDirectory")[0]))
@@ -23,43 +34,51 @@ def locate_cli():
    if directory.is_absolute() and cli.is_file() and (directory/"DAcad.exe").is_file() and (directory/"version.txt").read_text(encoding="utf-8-sig").strip()in SUPPORTED:return cli
   except (OSError,UnicodeError):pass
  return None
-def convert_path(window,src,dest,cli):
+def write_tagged_preview(src,dest,cli):
+ from .complex_native import analyze,build_preview
  src=Path(src).resolve();dest=Path(dest).resolve()
  if not src.is_file() or src.suffix.lower() not in (".dwg",".dxf"):
-  raise ValueError("DWG 또는 DXF 도면을 선택하세요.")
+  raise ValueError("DWG 또는 DXF 파일을 선택하세요.")
  if dest.suffix.lower()!=".igz" or dest.exists() or src==dest:
-  raise ValueError("새 IGZ 이름을 선택하세요. 기존 파일은 덮어쓰지 않습니다.")
- with tempfile.TemporaryDirectory(prefix="dastudio-") as temp:
-  try:
-   w,o=decode_native(src,cli)
-   raw=Path(temp)/"raw.igz";bridge.make_scene(w,o,raw)
-   result=Path(temp)/"verified.igz";proof=merge_tagged(w,o,raw,result)
-  except Exception as e:
-   raise ValueError("지원 대상: DAcad "+REQUIRED+"의 DAStudio 방 자동 생성 도면(직교 벽 4개, 문 1개, 창 1개, mm 단위). 일반 도면이나 변형된 태그는 아직 자동 변환할 수 없습니다.") from e
-  with result.open("rb") as rf:
-   with dest.open("xb") as wf:shutil.copyfileobj(rf,wf)
- if not window.open_path(dest):raise ValueError("변환된 IGZ를 열지 못했습니다.")
+  raise ValueError("새 IGZ 이름을 정하세요. 원본 파일은 덮어쓰지 않습니다.")
+ plan=analyze(src,cli)
+ if not plan.get("tagged_room"):
+  raise ValueError("DA Studio 방 자동 생성 도면만 변환할 수 있습니다. 기존 도면 3D 미리보기를 사용하세요.")
+ return build_preview(plan,dest,{o["id"]:o["role"] for o in plan["openings"]})
+
+def convert_path(window,src,dest,cli):
+ proof=write_tagged_preview(src,dest,cli)
+ if not window.open_path(Path(dest)):raise ValueError("변환한 IGZ 열기 실패")
  window._on_zoom_extents()
  return proof
+
 def setup(app, get_cli=locate_cli):
  window=app.window
- toolbar=QToolBar("DAStudio | DAcad 연동",window);toolbar.setObjectName("DAStudioLinkToolbar");toolbar.setMovable(True);toolbar.setToolButtonStyle(Qt.ToolButtonTextOnly)
+ toolbar=QToolBar("DA Studio",window);toolbar.setObjectName("DAStudioLinkToolbar");configure(toolbar)
  existing=[t for t in window.findChildren(QToolBar) if t is not toolbar and window.toolBarArea(t)==Qt.TopToolBarArea]
  if existing:
   window.insertToolBar(existing[0],toolbar)
   window.insertToolBarBreak(existing[0])
  else:window.addToolBar(Qt.TopToolBarArea,toolbar)
- toolbar.show()
- action=QAction("DAcad 3D 변환",window);toolbar.addAction(action)
- refresh=QAction("DAcad 연결 확인",window);toolbar.addAction(refresh)
- complex_action=QAction("기존 도면 3D 미리보기",window);toolbar.addAction(complex_action)
- live_action=QAction("DA Studio 실시간 연동",window);toolbar.addAction(live_action)
+ toolbar.show();window._dastudio_toolbar=toolbar
+ action=QAction("DAcad 3D 변환",window);toolbar.addAction(decorate(action,"convert"))
+ refresh=QAction("DAcad 연결 확인",window);toolbar.addAction(decorate(refresh,"check"))
+ complex_action=QAction("기존 도면 3D 미리보기",window);toolbar.addAction(decorate(complex_action,"preview"))
+ live_action=QAction("DA Studio 연결",window);toolbar.addAction(decorate(live_action,"link"))
+ help_menu=getattr(window,'_dastudio_help_menu',None)
+ if help_menu is not None:
+  update_action=QAction("DA Studio 업데이트",window)
+  update_action.setObjectName("dastudio_check_updates")
+  update_action.setStatusTip("DA Studio 부가기능만 업데이트합니다.")
+  update_action.triggered.connect(lambda:open_update(window))
+  about=next((a for a in help_menu.actions() if a.objectName()=="dasketch_about"),None)
+  help_menu.insertAction(about,update_action) if about is not None else help_menu.addAction(update_action)
  def check(notify=False):
   cli=get_cli();action.setEnabled(cli is not None);complex_action.setEnabled(cli is not None)
   msg="DAcad "+REQUIRED+" 연결됨" if cli else "DAcad "+REQUIRED+" 설치 후 연결 확인을 눌러주세요."
-  action.setToolTip(msg)
+  action.setToolTip("DAcad 3D 변환 · "+msg)
   ready=bool(cli and (cli.parent/"version.txt").read_text(encoding="utf-8-sig").strip()==REQUIRED)
-  live_action.setEnabled(ready);live_action.setToolTip("DAcad 1.7.1 필요" if not ready else "원본을 보존하는 작업 사본 연결")
+  live_action.setEnabled(ready);live_action.setToolTip("DAcad 1.7.2 필요" if not ready else "원본을 보존하는 작업 사본 연결")
   if notify:QMessageBox.information(window,"DAStudio",msg)
   return cli
  def choose():
@@ -70,9 +89,11 @@ def setup(app, get_cli=locate_cli):
   out,_=QFileDialog.getSaveFileName(window,"새 IGZ 저장",str(Path(src).with_suffix(".igz")),"DASketch (*.igz)")
   if not out:return
   if not out.lower().endswith(".igz"):out+=".igz"
-  try:
-   convert_path(window,src,out,cli);window.statusBar().showMessage("DAStudio 3D 변환 완료",5000)
-  except Exception as e:QMessageBox.warning(window,"DAStudio",str(e))
+  from .complex_ui import run_job
+  def opened(_):
+   if not window.open_path(Path(out)):raise ValueError("변환한 IGZ 열기 실패")
+   window._on_zoom_extents();window.statusBar().showMessage("DAStudio 3D 변환 완료",5000)
+  run_job(window,lambda:write_tagged_preview(src,out,cli),opened)
  action.triggered.connect(choose)
  refresh.triggered.connect(lambda:check(True))
  def complex_choose():
@@ -84,7 +105,7 @@ def setup(app, get_cli=locate_cli):
   from .official_live import launch
   cli=check()
   if not cli or (cli.parent/"version.txt").read_text(encoding="utf-8-sig").strip()!=REQUIRED:
-   QMessageBox.information(window,"DA Studio","실시간 연동에는 DAcad 1.7.1 설치가 필요합니다.");return
+   QMessageBox.information(window,"DA Studio","DA Studio 연결에는 DAcad 1.7.2 설치가 필요합니다.");return
   launch(window,cli,src)
  live_action.triggered.connect(lambda:start_live())
  window._dastudio_launch=start_live

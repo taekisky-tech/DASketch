@@ -3,6 +3,8 @@
 param(
     [string]$Python = '.venv\Scripts\python.exe',
     [string]$Iscc = '',
+    [Parameter(Mandatory)][string]$DAStudioEngine,
+    [Parameter(Mandatory)][string]$DAStudioUpdater,
     [switch]$ReuseNative,
     [switch]$ReuseBundle
 )
@@ -42,6 +44,16 @@ try {
         & $pythonExe -m PyInstaller ingetrazo.spec --noconfirm
         if ($LASTEXITCODE) { throw 'DASketch bundle build failed' }
     }
+
+    $engine = (Resolve-Path -LiteralPath $DAStudioEngine).Path
+    $updater = (Resolve-Path -LiteralPath $DAStudioUpdater).Path
+    $engineTarget = Join-Path $root 'dist\DASketch\DAStudioEngine'
+    if (Test-Path -LiteralPath $engineTarget) { throw 'Use a new clean bundle; engine target already exists.' }
+    Copy-Item -LiteralPath $engine -Destination $engineTarget -Recurse
+    Copy-Item -LiteralPath $updater -Destination (Join-Path $root 'dist\DASketch\DAStudioAddonUpdater.exe')
+    $env:DASTUDIO_DEV_ENGINE_DIR = $engine
+    & $pythonExe -c "from plugins.dastudio_link.update_addon import selected_engine; assert selected_engine() and selected_engine()['version']=='0.2.0'"
+    if ($LASTEXITCODE) { throw 'Signed engine verification failed; refusing installer build' }
 
     $exe = (Resolve-Path 'dist\DASketch\DASketch.exe').Path
     if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -ne $version) { throw 'Bundle version mismatch' }

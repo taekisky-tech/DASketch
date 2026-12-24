@@ -1,5 +1,7 @@
 """Review candidates, confirm dimensions, export a new preview and mapping."""
 import json
+from concurrent.futures import ThreadPoolExecutor
+from PySide6.QtCore import QTimer
 from pathlib import Path
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QHBoxLayout,QFormLayout,QLabel,QSpinBox,QTableWidget,QTableWidgetItem,QComboBox,QPushButton,QDialogButtonBox,QFileDialog,QMessageBox
 from .complex_native import analyze,build_preview
@@ -14,7 +16,7 @@ class ReviewDialog(QDialog):
   msg.setWordWrap(True);layout.addWidget(msg)
   form=QFormLayout();self.heights={}
   for key,label in (("wall","벽체 높이 (mm)"),("door","문 높이 (mm)"),("window","창 높이 (mm)"),("sill","창 하단 높이 (mm)")):
-   spin=QSpinBox();spin.setRange(0 if key=="sill" else 100,10000);spin.setValue(plan["assumptions_mm"][key]);form.addRow(label,spin);self.heights[key]=spin
+   spin=QSpinBox();spin.setRange(0 if key=="sill" else 100,10000);spin.setValue(plan["assumptions_mm"][key]);spin.setEnabled(not plan.get("tagged_room") and not (plan.get("scope") and key=="wall"));form.addRow(label,spin);self.heights[key]=spin
   layout.addLayout(form)
   self.table=QTableWidget(len(plan["openings"]),5);self.table.setHorizontalHeaderLabels(["도면 핸들","레이어","후보 폭 (mm)","자동 제안","변환 승인"])
   self.table.verticalHeader().hide();self.selectors=[]
@@ -42,13 +44,45 @@ def convert_existing(window,src,dest,cli,approve_dialog=ReviewDialog):
  if not window.open_path(dest):raise ValueError("생성한 IGZ를 열지 못했습니다.")
  window._on_zoom_extents()
  return result
+def run_job(window,fn,done):
+ if getattr(window,'_dastudio_preview_job',None) is not None:
+  QMessageBox.information(window,"DA Studio","DA Studio 작업이 이미 진행 중입니다.");return
+ pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="DAStudioPreview")
+ future=pool.submit(fn);timer=QTimer(window)
+ window._dastudio_preview_job=(pool,future,timer)
+ window.statusBar().showMessage("DA Studio 엔진 작업 중…")
+ def poll():
+  if not future.done():return
+  timer.stop();timer.deleteLater();pool.shutdown(wait=False,cancel_futures=True)
+  window._dastudio_preview_job=None
+  try:done(future.result())
+  except Exception as ex:QMessageBox.warning(window,"DA Studio",str(ex))
+ timer.timeout.connect(poll);timer.start(100)
+
 def choose_existing(window,cli):
  src,_=QFileDialog.getOpenFileName(window,"기존 CAD 도면 선택","","CAD (*.dwg *.dxf)")
  if not src:return
- dest,_=QFileDialog.getSaveFileName(window,"새 미리보기 IGZ",str(Path(src).with_name(Path(src).stem+"-3D.igz")),"DASketch (*.igz)")
+ dest,_=QFileDialog.getSaveFileName(window,"새 미리보기 IGZ 이름",str(Path(src).with_name(Path(src).stem+"-3D.igz")),"DASketch (*.igz)")
  if not dest:return
  if not dest.lower().endswith(".igz"):dest+=".igz"
- try:
-  result=convert_existing(window,src,dest,cli)
-  if result:QMessageBox.information(window,"DAStudio",f'미리보기 {result["preview_group_count"]}개 그룹 생성. 문·창 승인 {result["approved_opening_count"]}, 확인 필요 {result["review_count"]}개. 원본은 변경하지 않았습니다.')
- except Exception as e:QMessageBox.warning(window,"DAStudio",str(e))
+ dest=Path(dest);mapping=dest.with_suffix(".dastudio-map.json")
+ if dest.exists() or mapping.exists():
+  QMessageBox.warning(window,"DA Studio","새 IGZ/매핑 파일 이름을 입력하세요.");return
+ def reviewed(plan):
+  dialog=ReviewDialog(plan,window);dialog.setModal(False)
+  window._dastudio_static_review=dialog
+  def accepted(result):
+   window._dastudio_static_review=None
+   if result!=QDialog.Accepted:dialog.deleteLater();return
+   approved=dialog.approvals();dialog.deleteLater()
+   def build():
+    result=build_preview(plan,dest,approved)
+    with mapping.open("x",encoding="utf8") as f:json.dump(result,f,ensure_ascii=False,indent=2)
+    return result
+   def opened(result):
+    if not window.open_path(dest):raise ValueError("미리보기 IGZ 열기 실패")
+    window._on_zoom_extents()
+    QMessageBox.information(window,"DA Studio","기존 도면 3D 미리보기 완료. 원본 도면은 변경되지 않았습니다.")
+   run_job(window,build,opened)
+  dialog.finished.connect(accepted);dialog.show();dialog.raise_();dialog.activateWindow()
+ run_job(window,lambda:analyze(src,cli),reviewed)

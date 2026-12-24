@@ -10,8 +10,16 @@ class CadConnection:
     def __init__(self,port,token_path,document):
         self.port=int(port);self.token=Path(token_path).read_text(encoding='utf-8-sig').strip()
         self.document=os.path.normcase(os.path.abspath(document))
-        self.seq=0;self.sock=None;self.reader=None;self.has_compact=False;self.trace=Path(document).parent/"rpc-timings.jsonl"
+        self.seq=0;self.sock=None;self.reader=None;self.has_compact=False;self._forward_only=False;self.trace=Path(document).parent/"rpc-timings.jsonl"
+    def protect_forward_only(self):
+        self._forward_only=True
     def call(self,method,params=None):
+        if self._forward_only:
+            # The link may inspect CAD and request view-only actions, but no
+            # geometry patch, save, command input or generic CAD mutation.
+            command=(params or {}).get("command")
+            allowed=method in ("ping","drawing.inspect","engine.commands","cmdline.state","ui.elements") or (method=="engine.execute" and command in ("getvar","zoom.window")) or (method=="ui.menu.invoke" and command=="ui.dastudio.levels")
+            if not allowed:raise RuntimeError("DA Studio 단방향: DASketch에서 DAcad 수정/저장을 실행할 수 없습니다.")
         t=time.perf_counter();self.seq+=1
         req={'id':self.seq,'token':self.token,'method':method,'params':params or {}}
         try:

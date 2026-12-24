@@ -274,6 +274,10 @@ def show_release(window, release, quiet: bool, current: str = __version__) -> No
 
 def start_check(window, quiet: bool, fetch=None, current: str = __version__) -> None:
     """``quiet``: the look at start, subject to Preferences."""
+    import os
+    if os.environ.get("DASTUDIO_ISOLATED_PAIR")=="1":
+        if not quiet:QMessageBox.information(window,"DA Studio","격리 시험판에서는 정식 업데이트를 실행하지 않습니다.")
+        return
     if quiet and not update_check.should_check_at_start(QSettings()):
         return
     dialog = getattr(window, "_update_dialog", None)

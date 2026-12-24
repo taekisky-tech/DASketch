@@ -2772,6 +2772,7 @@ class MainWindow(QMainWindow):
         self._build_extensions_menu(menubar)
 
         help_menu = menubar.addMenu(tr("Help"))
+        self._dastudio_help_menu = help_menu
         help_menu.addAction(search_action)
         docs_action = QAction(tr("Documentation"), self)
         docs_action.setStatusTip(tr(
@@ -2815,6 +2816,7 @@ class MainWindow(QMainWindow):
             updates_action.triggered.connect(self._on_check_updates)
             help_menu.addAction(updates_action)
         about_action = QAction(tr("About DASketch"), self)
+        about_action.setObjectName("dasketch_about")
         about_action.setStatusTip(tr(
             "The DASketch version, authors and licence."))
         about_action.triggered.connect(self._on_about)

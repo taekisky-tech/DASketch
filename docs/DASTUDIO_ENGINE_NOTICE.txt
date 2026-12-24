@@ -1,0 +1,14 @@
+DA Studio Engine - Independent process, third-party notices, library replacement
+
+The standalone engine accepts local JSON data, performs geometry recognition and returns a neutral geometry plan. It does not import, link, load, invoke or require DAcad/DASketch runtime, UI or scene APIs. The independently authored DA Studio analysis routines are separate from the host adapter. Earlier versions of some DA Studio analysis routines were already distributed in host source; this distribution cannot retract those copies or existing rights.
+
+Build: CPython 3.12.14, Shapely 2.2.0, NumPy 2.5.5, PyInstaller 6.22.3. Full upstream notices are included in LICENSE.txt. PyInstaller's bootloader has its documented special distribution exception. Shapely bundles GEOS 3.14.1, licensed under LGPL 2.1, and Microsoft runtime files. NumPy's own bundled library notices are retained in LICENSE.txt.
+
+GEOS dynamic libraries are deliberately external, separate from DAStudioEngine.exe, and not embedded in its executable archive. The engine normally loads these files adjacent to the executable:
+  geos-bf067cd6ff74ee0ad5f3ff52c7ef08c9.dll
+  geos_c-6dd9fd915eef8a7928285416bef1e666.dll
+  msvcp140-0fa7eb792d3fbcf2233e4ea47e9144b9.dll
+A user can independently run this engine with a compatible, modified copy of the LGPL GEOS DLLs without disabling the automatic-update integrity checks: `DAStudioEngine.exe --geos-dir C:\path\to\user-compiled-geos --analyze-file drawing.json`. The directory must contain ABI-compatible DLLs with the above names (the Microsoft runtime may remain unchanged). The independent engine permits modification and reverse engineering for debugging such GEOS modifications. The host's default verified update path remains protected from tampered downloads; the explicit standalone option is for user-supplied libraries.
+
+GEOS corresponding upstream source: https://download.osgeo.org/geos/geos-3.14.1.tar.bz2 (GEOS 3.14.1 source archive). Shapely wheel source/packaging: https://github.com/shapely/shapely/releases/tag/2.2.0 ; CPython: https://www.python.org/downloads/source/ ; NumPy: https://github.com/numpy/numpy ; OpenBLAS: https://github.com/OpenMathLib/OpenBLAS ; libgfortran: https://gcc.gnu.org/git/?p=gcc.git;a=tree;f=libgfortran .
+The corresponding GEOS archive is retained as a separate third-party source-distribution asset alongside released binaries; it contains third-party code only, not the independent DA Studio private development code. No GEOS source modification was made by this development task. For exact wheel build process, refer to the Shapely 2.2.0 source and its wheel build configuration.
