@@ -2771,7 +2771,9 @@ class MainWindow(QMainWindow):
         # Extensions — third-party plugin tools (core.extensions engine).
         self._build_extensions_menu(menubar)
 
-        help_menu = menubar.addMenu(tr("Help"))
+        from views.help_update_badge import HelpBadgeMenu
+        help_menu = HelpBadgeMenu(tr("Help"), menubar)
+        menubar.addMenu(help_menu)
         self._dastudio_help_menu = help_menu
         help_menu.addAction(search_action)
         docs_action = QAction(tr("Documentation"), self)

@@ -33,9 +33,18 @@ def build_dimensions(scene,plan):
             d=Dimension(a,b,off,layer=LAYER,text=text,axis=axis)
             if d.value()<1e-7:raise ValueError("zero measurement")
             measured=g.get("measurement")
-            # Explicit measurement scale discrepancies are not silently changed.
+            # DXF/DWG group 42 is a cached raw measurement, NOT an explicit
+            # dimension text override or a display-unit scale. In-memory CAD
+            # STRETCH/grip edits can update p13/p14 while group 42 is stale.
+            # Measure from the live definition points and keep real CAD text,
+            # including <> placeholders and explicit literal overrides.
             if isinstance(measured,(int,float)) and measured>0 and abs(d.value()*1000-measured)>.25:
-                d.text=(str(round(measured,3)).removesuffix(".0") if text is None else text.replace("<>",str(round(measured,3)).removesuffix(".0")))
+                old_value=str(round(measured,3)).removesuffix(".0")
+                legacy=old_value if text is None else text.replace("<>",old_value)
+                if legacy!=text:
+                    # Allows repair of previous 1.3.4 IGZ labels, without
+                    # replacing independently edited CAD-derived annotations.
+                    d._legacy_stale_text=legacy
             d.cad_source_id=f'{scope.get("floor_id","model")}:{h}'
             d.cad_source_fingerprint=item["fingerprint"]
             scene.dimensions.append(d);supported.append(h)
@@ -52,5 +61,29 @@ def merge_dimensions(scene,generated):
     for d in generated:
         if not getattr(d,"cad_source_id",None):continue
         prev=old.get(d.cad_source_id)
-        out.append(prev if prev and prev.cad_source_fingerprint==d.cad_source_fingerprint else d)
+        if prev and prev.cad_source_fingerprint==d.cad_source_fingerprint:
+            if needs_label_repair(prev,d):
+                prev.text=d.text
+            out.append(prev)
+        else:
+            out.append(d)
     scene.dimensions[:]=local+out
+
+
+def needs_label_repair(previous, generated):
+    # Old builds copied the stale raw measurement into text. Repair only
+    # that exact legacy artifact; explicit user text remains untouched.
+    return (hasattr(generated,"_legacy_stale_text") and
+            previous.cad_source_fingerprint==generated.cad_source_fingerprint and
+            previous.text==generated._legacy_stale_text and
+            previous.text!=generated.text)
+
+
+def stale_label_repairs(scene, plan):
+    from core.scene import Scene
+    expected=Scene()
+    build_dimensions(expected,plan)
+    generated={d.cad_source_id:d for d in expected.dimensions}
+    return [(d,generated[d.cad_source_id].text) for d in scene.dimensions
+            if getattr(d,"cad_source_id",None) in generated and
+            needs_label_repair(d,generated[d.cad_source_id])]

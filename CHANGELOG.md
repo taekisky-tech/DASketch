@@ -1,3 +1,8 @@
+# DASketch 1.3.5
+
+- Keep Help menus on the native application theme; fix blank Help popup while retaining update badges.
+- Recompute linear CAD dimensions from changed endpoints, repair cached labels on full synchronization after backup. Preserve explicitly overridden CAD text and independent 3D dimensions.
+
 # DASketch 1.3.4
 
 - DA Studio linked drawing/IGZ persistence, existing window reuse, millimetre units and CAD linear annotations.

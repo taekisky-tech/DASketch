@@ -225,14 +225,22 @@ class RealtimeLink:
         self.local_modified=self.local_modified or self.w.viewport.scene.content_version!=self.content_base
         if not any(report[k]['pending'] for k in self.last_selection):
             scene=self.w.viewport.scene;old_unit=dict(scene.units);old_style=dict(scene.dimension_style)
+            from .cad_dimensions import stale_label_repairs
+            repairs=stale_label_repairs(scene,self.plan) if "drawing" in self.last_selection else []
+            if repairs:
+                self._backup_scene("before-dimension-label-repair")
             ensure_mm(scene)
-            if old_unit!=scene.units or old_style!=scene.dimension_style:
+            for dim,text in repairs:
+                dim.text=text
+            if repairs or old_unit!=scene.units or old_style!=scene.dimension_style:
                 scene.version+=1;self.content_base=scene.content_version
+                self.w.viewport.update()
                 if self.project is not None:self.project.checkpoint(self)
             pending=[k for k in CATEGORIES if report[k]['pending']]
             self.last_sync_ok=True;self.baseline=current
             self._save_selective({'applied':[],'pending':pending,'blocked':{}})
-            self.log('선택 항목 변경 없음 · 3D 수정 CAD 미반영'+(' · 대기: '+checked_labels(pending) if pending else ''));return
+            label=f'CAD 치수 표시 {len(repairs)}개 복구' if repairs else '선택 항목 변경 없음'
+            self.log(label+' · 3D 수정 CAD 미반영'+(' · 대기: '+checked_labels(pending) if pending else ''));return
         backup=self._backup_scene('before-selective')
         self.started=time.perf_counter();self._submit('forward',self._prepare_selected,current,latest,self.last_selection)
         self.log('선택 동기화 중: '+checked_labels(self.last_selection)+' · 3D 백업 '+backup.name)
