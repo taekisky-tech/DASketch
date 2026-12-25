@@ -158,3 +158,10 @@ def _no_stray_autosave():
     MainWindow._setup_autosave = armed_but_stopped
     yield
     MainWindow._setup_autosave = original
+
+
+# DASketch candidate does not disable bundled package discovery.
+import pytest
+@pytest.fixture
+def vendored_extensions():
+    yield

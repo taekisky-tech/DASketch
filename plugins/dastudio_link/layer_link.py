@@ -6,6 +6,8 @@ from core.layers import Layer
 ROLES = {
     "wall": "A-WALL 벽체",
     "column": "A-COLUMN 기둥",
+    "door_component": "A-DOOR 문",
+    "window_component": "A-WINDOW 창",
     "door_frame": "A-DOOR 문",
     "door_leaf": "A-DOOR 문",
     "window_frame": "A-WINDOW 창",

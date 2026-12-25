@@ -32,7 +32,8 @@ def mesh_cells(axis,b0,b1,ae,ze,occupied):
    e.hidden=True
  return m
 def make_scene(w,o,path):
- s=Scene()
+ from .cad_units import ensure_mm
+ s=ensure_mm(Scene())
  expected={}
  for k,v in w.items():
   x,y,X,Y=v["bounds"];axis=v["axis"];a,A,b,B=(x,X,y,Y) if axis=="x" else (y,Y,x,X)

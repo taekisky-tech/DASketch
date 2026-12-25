@@ -4,7 +4,7 @@ No inferred 2D regions, no CAD writes, no cross-floor edits."""
 import math,json,re
 from pathlib import Path
 from shapely.geometry import box
-from PySide6.QtGui import QVector3D
+from PySide6.QtGui import QVector3D,QMatrix4x4
 from core.scene import Scene
 from core.layers import Layer
 from .complex_native import analyze_entities
@@ -35,7 +35,10 @@ def build_levels(snapshot,manifest,approved_by_floor=None):
             meta=group.ext['DAStudio'];gid=f['id']+':'+meta['id']
             if gid in ids:raise ValueError('중복 층 객체 ID')
             ids.add(gid)
-            for vertex in list(group.mesh.vertices):group.mesh.move_vertex(vertex,shift)
+            if group.xform is not None:
+                transform=QMatrix4x4();transform.translate(shift);group.xform=transform*group.xform
+            else:
+                for vertex in list(group.mesh.vertices):group.mesh.move_vertex(vertex,shift)
             meta.update(id=gid,building_id=building['id'],floor_id=f['id'],sheet_key=f['sheet_key'],reference_only=True,editable='read-only')
             if meta.get('model_bounds_mm'):
                 x,y,X,Y,z,Z=meta['model_bounds_mm']

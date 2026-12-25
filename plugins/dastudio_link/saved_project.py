@@ -80,10 +80,10 @@ class SavedProject:
         for g in scene.groups:
             md=(g.ext or {}).get("DAStudio",{})
             role=md.get("role")
-            if g.uid!=md.get("id") or role not in ("door_frame","window_frame"):continue
+            if g.uid!=md.get("id") or role not in ("door_frame","window_frame","door_component","window_component"):continue
             matches=[o for o in plan["openings"] if set(o["source_handles"])==set(md.get("source_handles",[]))]
             if len(matches)!=1:raise ValueError("이전 IGZ 창호와 현재 DWG 창호가 일치하지 않습니다.")
-            accepted[matches[0]["id"]]=role.removesuffix("_frame")
+            accepted[matches[0]["id"]]=role.removesuffix("_frame").removesuffix("_component")
         return accepted
     def read_state(self):
         if not all(p.is_file() for p in (self.copy,self.igz,self.state)):

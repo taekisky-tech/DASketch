@@ -14,6 +14,7 @@ from .complex_native import (
     ident,digest,points,bounds,local,polygons,poly_mesh,mesh_cells
 )
 from .wall_union import build as merge_cells
+from .opening_components import opening_descriptor, key as component_key, child as opening_child, component as opening_component
 
 def pk(p):return p.normalize().wkb_hex
 def fp(x):return digest(x)
@@ -150,8 +151,24 @@ def build_delta(plan,approved_openings=None,prior_recipes=None,prior_families=No
         layer='A-WINDOW 창' if role=='window' else 'A-DOOR 문'
         color=[.28,.38,.48] if role=='window' else [.4,.28,.18]
         recipe=[axis,start,end,b,B,z,Z]
-        group(o,lambda:mesh_cells(axis,mid-depth/2,mid+depth/2,ae,ze,occupied),layer,color,'frame',role=role+'_frame',z0=z,z1=Z,recipe=recipe)
-        group(o,lambda:mesh_cells(axis,mid-4,mid+4,[start+f,end-f],[z+f,Z-f],{(0,0)}),layer,[.35,.73,.88] if role=='window' else [.54,.4,.25],'panel',role=role+'_panel',z0=z+f,z1=Z-f,recipe=recipe)
+        meta,parts,layer=opening_descriptor(plan,o,role,recipe,z,Z)
+        gid=meta["id"];ck=component_key(meta)
+        # An unchecked category in a legacy selective sync remains flat
+        # until that category is explicitly migrated.
+        if gid not in old and all(m["id"] in old for m,_,_ in parts):
+            group(o,lambda:mesh_cells(axis,mid-depth/2,mid+depth/2,ae,ze,occupied),layer,color,'frame',role=role+'_frame',z0=z,z1=Z,recipe=recipe)
+            group(o,lambda:mesh_cells(axis,mid-4,mid+4,[start+f,end-f],[z+f,Z-f],{(0,0)}),layer,[.35,.73,.88] if role=='window' else [.54,.4,.25],'panel',role=role+'_panel',z0=z+f,z1=Z-f,recipe=recipe)
+            continue
+        if gid in new:raise ValueError("duplicate opening component identity")
+        if old.get(gid)==ck:
+            g=opening_component(meta,[],layer);reused.add(gid)
+        else:
+            fm=mesh_cells(axis,mid-depth/2,mid+depth/2,ae,ze,occupied)
+            pm=mesh_cells(axis,mid-4,mid+4,[start+f,end-f],[z+f,Z-f],{(0,0)})
+            g=opening_component(meta,[opening_child(m,mesh,c) for (m,_,c),mesh in zip(parts,(fm,pm))],layer)
+            rebuilt.add(gid)
+        new[gid]=ck;scene.groups.append(g);objects.append(meta)
+        if scene.layer(layer) is None:scene.layers.append(Layer(layer,color=tuple(color)))
     for slab in plan.get('floors',[]):
         poly=orient(Polygon(slab['polygon_mm']),sign=1)
         z1=slab['top_mm'];z0=z1-slab['thickness_mm']

@@ -10,6 +10,7 @@ from PySide6.QtCore import QTimer,Qt
 from .fast_scene import build_delta
 from .cad_units import ensure_mm
 from .forward_merge import managed_groups,apply_forward
+from .opening_components import legacy_candidates,migrate as migrate_openings,adoption_recipes
 from .toolbar_icons import configure,decorate
 from .selective_sync import ALL,CATEGORIES,SelectiveDialog,checked_labels,normalize,status as category_status,compose
 from .complex_native import analyze_entities
@@ -25,7 +26,7 @@ class RealtimeLink:
         from . import DASTUDIO_ADDON_VERSION
         self.addon_version=DASTUDIO_ADDON_VERSION
         write_engine_proof(self.run)
-        self.last_selection=set(ALL);self.selection_dialog=None;self.latest_raw_plan=None;self.latest_raw_fingerprint=None;self.requested_selection=None
+        self.last_selection=set(ALL);self.selection_dialog=None;self.latest_raw_plan=None;self.latest_raw_fingerprint=None;self.requested_selection=None;self.require_saved=False
         self.baseline=None;self.scene_base=None;self.plan=None;self.mapping=None
         self.recipes={};self.families={};self.rev=0;self.doc=None;self.approved={};self.paused=False;self.busy=False;self.content_base=None
         self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='DAStudioLink')
@@ -129,6 +130,7 @@ class RealtimeLink:
         check=Scene();igz.load_into(check,self.project.igz)
         actual={g.uid:g for g in check.groups if (g.ext or {}).get("DAStudio",{}).get("id")==g.uid}
         expected={g.uid:g for g in delta.scene.groups}
+        expected,prior_recipes=adoption_recipes(actual,expected,delta.recipes)
         structural=lambda g:g.ext["DAStudio"].get("role") not in ("drawing_reference","review")
         required=[uid for uid,g in expected.items() if structural(g)]
         unexpected=[uid for uid,g in actual.items() if structural(g) and uid not in expected]
@@ -140,7 +142,8 @@ class RealtimeLink:
         for layer in delta.scene.layers:
             if scene.layer(layer.name) is None:scene.layers.append(layer)
         merge_dimensions(scene,delta.scene.dimensions);scene.version+=1
-        self.plan=plan;self.approved=approvals;self.recipes=delta.recipes;self.families=delta.wall_families;self.rev=1;self.mapping=delta.mapping
+        self.plan=plan;self.approved=approvals;self.recipes=prior_recipes;self.families=delta.wall_families;self.rev=1;self.mapping=delta.mapping
+        self.recipes,self.mapping,_=migrate_openings(scene,plan,approvals,self.recipes,self.mapping,ALL)
         self.baseline=snap;self.latest_raw_plan=plan;self.latest_raw_fingerprint=snap.fingerprint
         self.managed=managed_groups(scene,self.recipes);self.content_base=scene.content_version;self.last_sync_ok=True
         self.project.checkpoint(self,backup=False)
@@ -171,7 +174,10 @@ class RealtimeLink:
         self.log(f'{direction} | 변경 {change["rebuilt"]}개 · 유지 {change["reused"]}개'+suffix)
         self._save_selective(plan.get('selective_sync',{}))
         self.w.layers_dock.on_scene_changed()
-        if self.project is not None:self.project.checkpoint(self,backup=self.rev>1)
+        if self.project is not None:
+            self.project.checkpoint(self,backup=self.rev>1)
+            if self.doc.same_file(self.project.igz):
+                self.log(('DWG · IGZ 저장 완료' if self.require_saved else 'IGZ 저장 완료')+' · 3D 동기화 완료')
     def _read(self):
         if not self.cad.has_compact and self.cad.call('cmdline.state').get('running') is not None:return None
         snap=self.cad.snapshot()
@@ -185,6 +191,8 @@ class RealtimeLink:
     def _read_latest(self):
         current=self._read()
         if current is None:return None
+        if self.require_saved and current.info.get('dirty') is not False:
+            raise RuntimeError('DWG 저장 이후 CAD가 변경되었습니다. 다시 동기화하세요.')
         if current.info.get('uid')!=self.baseline.info.get('uid'):raise RuntimeError('연결한 DAcad 도면 탭을 선택하세요.')
         scoped=(self.latest_raw_plan or self.plan).get('scope')
         scope_changed=False
@@ -209,7 +217,7 @@ class RealtimeLink:
         return current,latest,category_status(self.plan,self.approved,latest)
     def _prepare_selected(self,current,latest,chosen):
         verified=self._read()
-        if verified is None or verified.fingerprint!=current.fingerprint or verified.info.get('uid')!=current.info.get('uid'):
+        if verified is None or (self.require_saved and verified.info.get('dirty') is not False) or verified.fingerprint!=current.fingerprint or verified.info.get('uid')!=current.info.get('uid'):
             raise RuntimeError('체크하는 동안 DAcad 도면이 변경되었습니다. 다시 동기화하세요.')
         p,a,applied,pending,blocked=compose(self.plan,self.approved,latest,chosen)
         stats={'mode':'selective','applied':applied,'pending':pending,'blocked':blocked}
@@ -223,6 +231,16 @@ class RealtimeLink:
         if not self.last_selection:
             self.log('체크된 항목 없음 · 기존 모델 유지');return
         self.local_modified=self.local_modified or self.w.viewport.scene.content_version!=self.content_base
+        if legacy_candidates(self.plan,self.approved,self.recipes,self.last_selection):
+            scene=self.w.viewport.scene
+            if scene.edit_group is not None:
+                self.log("컴포넌트 편집을 마친 후 동기화하세요.");return
+            self._backup_scene("before-opening-components")
+            self.recipes,self.mapping,count=migrate_openings(scene,self.plan,self.approved,self.recipes,self.mapping,self.last_selection)
+            self.managed=managed_groups(scene,self.recipes)
+            self.pending_version=scene.content_version
+            self.w.layers_dock.on_scene_changed();self.w.viewport.update()
+            self.log(f"기존 문·창 {count}개 컴포넌트로 정리")
         if not any(report[k]['pending'] for k in self.last_selection):
             scene=self.w.viewport.scene;old_unit=dict(scene.units);old_style=dict(scene.dimension_style)
             from .cad_dimensions import stale_label_repairs
@@ -235,11 +253,18 @@ class RealtimeLink:
             if repairs or old_unit!=scene.units or old_style!=scene.dimension_style:
                 scene.version+=1;self.content_base=scene.content_version
                 self.w.viewport.update()
-                if self.project is not None:self.project.checkpoint(self)
+            # A full sync is also an explicit save of local 3D work, even
+            # if CAD geometry hasn't changed. Never create another IGZ.
+            if self.project is not None and self.doc.same_file(self.project.igz):
+                if self.doc.saved_version!=scene.version or not self.project.igz.is_file():
+                    self.project.checkpoint(self)
+                # The local edit has been saved; do not keep showing it as unsaved.
+                self.content_base=scene.content_version
             pending=[k for k in CATEGORIES if report[k]['pending']]
             self.last_sync_ok=True;self.baseline=current
             self._save_selective({'applied':[],'pending':pending,'blocked':{}})
             label=f'CAD 치수 표시 {len(repairs)}개 복구' if repairs else '선택 항목 변경 없음'
+            if self.require_saved:label+=' · DWG · IGZ 저장 완료'
             self.log(label+' · 3D 수정 CAD 미반영'+(' · 대기: '+checked_labels(pending) if pending else ''));return
         backup=self._backup_scene('before-selective')
         self.started=time.perf_counter();self._submit('forward',self._prepare_selected,current,latest,self.last_selection)
@@ -268,7 +293,7 @@ class RealtimeLink:
     def _reverse(self,*args,**kwargs):return self.request_connected()
     def request_reconcile(self):
         self.log("단방향 연결에는 3D → 2D 역연동 또는 복구 재적용이 없습니다.")
-    def request_sync(self,selected=None,*,selective=False):
+    def request_sync(self,selected=None,*,selective=False,require_saved=False):
         if self.selection_dialog is not None:
             self.selection_dialog.raise_();self.selection_dialog.activateWindow();return
         if self.baseline is None or self.future is not None or self.paused or self.commit_uncertain:return
@@ -276,6 +301,9 @@ class RealtimeLink:
         elif selected is None or isinstance(selected,bool):self.requested_selection=set(ALL)
         else:self.requested_selection=set(selected)
         if self.w._doc is not self.doc:self.stop('연결한 3D 문서 탭을 선택하세요.');return
+        if require_saved and (self.project is None or not self.doc.same_file(self.project.igz)):
+            self.log('DWG 저장 완료 · 연결된 기존 IGZ 작업 탭에서 다시 동기화하세요.');return
+        self.require_saved=require_saved
         self.request_id+=1
         self.last_sync_ok=False
         self.pending_version=self.w.viewport.scene.content_version
@@ -360,9 +388,11 @@ class RealtimeLink:
                 return
             marker=next((self.run/name for name in ('manual-sync.request','manual-selective-sync.request') if (self.run/name).is_file()),None)
             if marker is not None and not self.paused:
-                try:marker.unlink()
+                try:
+                    saved=marker.name=='manual-sync.request' and marker.read_bytes()==b'saved-request'
+                    marker.unlink()
                 except OSError:return
-                self.request_sync(selective=marker.name=='manual-selective-sync.request')
+                self.request_sync(selective=marker.name=='manual-selective-sync.request',require_saved=saved)
             return
         if not self.future.done():return
         job=self.future;phase=self.phase;self.future=None;self.phase=None;self.busy=False

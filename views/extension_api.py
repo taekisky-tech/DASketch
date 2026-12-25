@@ -328,6 +328,26 @@ class ExtensionApp:
             menu.addAction(action)
         return action
 
+    def start_session(self, handler, *, capture_mouse: bool = False,
+                      pause_when_inactive: bool = True):
+        """Open an interactive session over the view in front: ``handler``
+        gets every frame, every key pressed and released, the mouse (as
+        deltas with the pointer held when ``capture_mouse``) and the wheel,
+        before the window's shortcuts and the active tool. Esc always ends
+        it. Returns the session (``session.end()``, ``session.active``). See
+        :mod:`views.interactive_session` for the handler's methods. Since
+        0.6.6."""
+        from views.interactive_session import start_session
+        return start_session(self.viewport, handler,
+                             capture_mouse=capture_mouse,
+                             pause_when_inactive=pause_when_inactive)
+
+    def session(self):
+        """The interactive session open over the view in front, or None.
+        Since 0.6.6."""
+        s = getattr(self.viewport, "_interactive_session", None)
+        return s if s is not None and s.active else None
+
     def add_menu(self, title: str):
         """A submenu of its own in the Extensions menu («Windowizer ▸»),
         for an extension with several commands; returns the QMenu to fill

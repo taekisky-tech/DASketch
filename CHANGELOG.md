@@ -1,3 +1,9 @@
+# DASketch 1.3.6
+
+- One-click DA Studio sync and DWG/IGZ persistence; doors and windows imported as editable components.
+- Render Studio with Blender 4.2+ detection and portable download, Cycles/EEVEE render; hinge and sliding motion; SKP cut-opening and DXF fixes.
+- Selected IngeTrazo 0.6.6 GPL host changes, with existing DA Studio host glue preserved.
+
 # DASketch 1.3.5
 
 - Keep Help menus on the native application theme; fix blank Help popup while retaining update badges.
