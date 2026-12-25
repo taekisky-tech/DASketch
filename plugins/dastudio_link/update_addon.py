@@ -88,7 +88,7 @@ def _version(value):
 
 def compatible_cad(value):
     try:
-        return (1, 7, 2) <= _version(value) < (1, 8, 0)
+        return (1, 7, 2) <= _version(value) <= (1, 8, 0)
     except ValueError:
         return False
 
