@@ -13,7 +13,7 @@ from core.version import __version__ as HOST_VERSION
 
 HOSTS = {"cad_version": "1.7.2", "sketch_version": "1.3.2"}
 PROTOCOL = 1
-BUILTIN = "0.2.3"
+BUILTIN = "0.2.5"
 VERSION = re.compile(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\Z")
 ENGINE = "DAStudioEngine.exe"
 FILES = frozenset({
