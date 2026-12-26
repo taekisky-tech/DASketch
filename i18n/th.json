@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "คลิกมุมแรกของสี่เหลี่ยมเลือกพื้นที่สำหรับยืด",
+ "Click the opposite corner to finish the rectangle.": "คลิกมุมตรงข้ามเพื่อกำหนดสี่เหลี่ยมให้เสร็จ",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "เลือกจุดยอดแล้ว {n} จุด คลิกจุดฐานสำหรับย้าย ใช้ X/Y/Z เพื่อล็อกแกน",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "กำหนดจุดฐานแล้ว ย้ายตามแนวแกน ใช้ X/Y/Z เพื่อล็อกแกนนั้น คลิกหรือพิมพ์ระยะทาง",
  "Terrain from Scratch": "ภูมิประเทศจากศูนย์",
  "Deform Terrain": "ปรับรูปภูมิประเทศ",
  "Push the ground up or down at a point, smoothly out to a radius. Type the radius first.": "ยกหรือลดพื้นดินที่จุดหนึ่ง อย่างนุ่มนวลจนถึงรัศมี พิมพ์รัศมีก่อน",

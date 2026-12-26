@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "Кликните первый угол прямоугольника выделения для растягивания.",
+ "Click the opposite corner to finish the rectangle.": "Кликните противоположный угол, чтобы завершить прямоугольник.",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "Выбрано вершин: {n}. Кликните базовую точку перемещения; X/Y/Z фиксирует ось.",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "Базовая точка задана. Перемещайте вдоль оси; X/Y/Z фиксирует её. Кликните или введите расстояние.",
  "Terrain from Scratch": "Рельеф с нуля",
  "Deform Terrain": "Деформировать рельеф",
  "Push the ground up or down at a point, smoothly out to a radius. Type the radius first.": "Поднимает или опускает рельеф в точке, плавно до радиуса. Сначала введите радиус.",

@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "Κάντε κλικ στην πρώτη γωνία του ορθογωνίου επιλογής για επιμήκυνση.",
+ "Click the opposite corner to finish the rectangle.": "Κάντε κλικ στην απέναντι γωνία για να ολοκληρώσετε το ορθογώνιο.",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "Επιλεγμένες κορυφές: {n}. Κάντε κλικ στο σημείο βάσης της μετακίνησης· X/Y/Z κλειδώνει έναν άξονα.",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "Το σημείο βάσης ορίστηκε. Μετακινήστε κατά μήκος ενός άξονα· X/Y/Z τον κλειδώνει. Κάντε κλικ ή πληκτρολογήστε απόσταση.",
  "Add a terrain profile along a traced path (two clicks or drag)": "Προσθέστε μηκοτομή εδάφους κατά μήκος χαραγμένης διαδρομής (δύο κλικ ή σύρσιμο)",
  "Guide point": "Βοηθητικό σημείο",
  "IngeTrazo could not read {name} with its built-in .skp reader.\n\nOpen it in the program it came from and export it as COLLADA (.dae) or OBJ, then import that file here.": "IngeTrazo: αδυναμία ανάγνωσης του αρχείου {name} με τον ενσωματωμένο αναγνώστη .skp.\n\nΑνοίξτε το αρχείο στο αρχικό πρόγραμμα και εξαγάγετέ το σε COLLADA (.dae) ή OBJ. Στη συνέχεια εισαγάγετε εδώ το αρχείο που εξήχθη.",

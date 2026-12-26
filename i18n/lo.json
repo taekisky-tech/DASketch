@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "ຄລິກມຸມທຳອິດຂອງສີ່ຫຼ່ຽມເລືອກພື້ນທີ່ສຳລັບການຍືດ.",
+ "Click the opposite corner to finish the rectangle.": "ຄລິກມຸມກົງກັນຂ້າມເພື່ອສຳເລັດສີ່ຫຼ່ຽມ.",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "ເລືອກຈຸດຍອດແລ້ວ {n} ຈຸດ. ຄລິກຈຸດຖານຂອງການຍ້າຍ; X/Y/Z ໃຊ້ລັອກແກນ.",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "ກຳນົດຈຸດຖານແລ້ວ. ຍ້າຍຕາມແກນ; X/Y/Z ໃຊ້ລັອກແກນນັ້ນ. ຄລິກ ຫຼື ພິມໄລຍະຫ່າງ.",
  "Terrain from Scratch": "ພູມສັນຖານຈາກສູນ",
  "Deform Terrain": "ປັບຮູບພູມສັນຖານ",
  "Push the ground up or down at a point, smoothly out to a radius. Type the radius first.": "ຍົກ ຫຼື ຫຼຸດພື້ນດິນຢູ່ຈຸດໜຶ່ງ, ຢ່າງນຸ້ມນວນຈົນຮອດລັດສະໝີ. ພິມລັດສະໝີກ່ອນ.",

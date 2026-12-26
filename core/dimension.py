@@ -538,6 +538,32 @@ class Dimension:
         c._scene = None
         return c
 
+    def end_points(self) -> list:
+        """Return current endpoint positions, including live anchors."""
+        return [QVector3D(self.a), QVector3D(self.b)]
+
+    def set_ends(self, points) -> None:
+        """Set frozen endpoint positions without detaching anchors."""
+        for w, p in zip(("a", "b"), points):
+            setattr(self, w, QVector3D(p))
+
+    def move_free_ends(self, fn):
+        for w in ('a', 'b'):
+            if getattr(self, 'anchor_' + w) is None:
+                setattr(self, w, fn(getattr(self, w)))
+
+    def slide_line(self, step):
+        frame = _linear_frame(self.a, self.b, self.axis)
+        if frame is not None:
+            extension = frame[1]
+            step = extension * QVector3D.dotProduct(step, extension)
+        else:
+            ab = self.b - self.a
+            if ab.length() > 1e-9:
+                d = ab.normalized()
+                step = step - d * QVector3D.dotProduct(step, d)
+        self.offset = self.offset + step
+
     @staticmethod
     def offset_for_cursor(a: QVector3D, b: QVector3D,
                           cursor: QVector3D) -> QVector3D:

@@ -140,6 +140,14 @@ class PasteTool(Tool):
             window._activate_tool("select")
         ctx.viewport.update()
 
+    @staticmethod
+    def glued(clipboard):
+        from core.openings import wants_opening
+        if not clipboard or clipboard.get('faces') or clipboard.get('edges'):
+            return None
+        groups = clipboard.get('groups') or []
+        return groups[0] if len(groups) == 1 and wants_opening(groups[0]) else None
+
     @classmethod
     def in_place(cls, viewport) -> bool:
         """Paste in Place: stamp the clipboard at the exact

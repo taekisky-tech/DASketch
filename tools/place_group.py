@@ -68,7 +68,7 @@ class PlaceGroupTool(Tool):
         # letter) previews its real outlines; a big one (an imported
         # document) gets the box of the whole placement, the honest
         # preview that costs nothing.
-        if getattr(group, "children", None):
+        if getattr(group, "children", None) or (self._glue and self._instance):
             self._segments = self._placement_segments(group)
         else:
             self._segments = [
@@ -195,9 +195,26 @@ class PlaceGroupTool(Tool):
         sx = f.mapVector(QVector3D(1, 0, 0)).length() or 1.0
         sy = f.mapVector(QVector3D(0, 1, 0)).length() or 1.0
         sz = f.mapVector(QVector3D(0, 0, 1)).length() or 1.0
-        target = QMatrix4x4(x.x() * sx, y.x() * sy, z.x() * sz, world.x(),
-                            x.y() * sx, y.y() * sy, z.y() * sz, world.y(),
-                            x.z() * sx, y.z() * sy, z.z() * sz, world.z(),
+        from core.openings import side_of, PLANE_SIDES, EXT_KEY
+        side = side_of(self._group)
+        if side is not None:
+            n = QVector3D(*PLANE_SIDES[side])
+            u = QVector3D(0, 0, 1) if abs(n.z()) < 0.5 else QVector3D(0, 1, 0)
+            r = QVector3D.crossProduct(u, n)
+            def basis(axis, scale):
+                return (x * QVector3D.dotProduct(r, axis)
+                        + y * QVector3D.dotProduct(u, axis)
+                        + z * QVector3D.dotProduct(n, axis)) * scale
+            tx, ty, tz = (basis(QVector3D(1, 0, 0), sx),
+                          basis(QVector3D(0, 1, 0), sy),
+                          basis(QVector3D(0, 0, 1), sz))
+            depth = float(self._group.ext[EXT_KEY]["plane"].get("d", 0))
+            world = world - (tx * n.x() + ty * n.y() + tz * n.z()) * depth
+        else:
+            tx, ty, tz = x * sx, y * sy, z * sz
+        target = QMatrix4x4(tx.x(), ty.x(), tz.x(), world.x(),
+                            tx.y(), ty.y(), tz.y(), world.y(),
+                            tx.z(), ty.z(), tz.z(), world.z(),
                             0.0, 0.0, 0.0, 1.0)
         inv, ok = f.inverted()
         if not ok:

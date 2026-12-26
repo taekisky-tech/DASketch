@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "Кликнете го првиот агол на правоаголникот за растегнување.",
+ "Click the opposite corner to finish the rectangle.": "Кликнете го спротивниот агол за да го завршите правоаголникот.",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "Избрани темиња: {n}. Кликнете на основната точка за поместување; X/Y/Z заклучува оска.",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "Основната точка е поставена. Поместете долж оска; X/Y/Z ја заклучува. Кликнете или внесете растојание.",
  "Add a terrain profile along a traced path (two clicks or drag)": "Додајте надолжен профил на теренот по исцртана траса (два клика или влечење)",
  "Guide point": "Помошна точка",
  "IngeTrazo could not read {name} with its built-in .skp reader.\n\nOpen it in the program it came from and export it as COLLADA (.dae) or OBJ, then import that file here.": "IngeTrazo не можеше да ја прочита датотеката {name} со вградениот читач на .skp.\n\nОтворете ја во програмата во која е создадена и извезете ја како COLLADA (.dae) или OBJ. Потоа увезете ја извезената датотека овде.",

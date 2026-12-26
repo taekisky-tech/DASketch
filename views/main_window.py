@@ -8368,6 +8368,12 @@ class MainWindow(QMainWindow):
         self._sync_foreign_clipboard()
         if self.viewport.clipboard is None:
             return
+        glued = PasteTool.glued(self.viewport.clipboard)
+        if glued is not None:
+            from core.group import copy_group
+            self._start_place(copy_group(glued))
+            self._tool_label.setText(tr('Tool: {name}', name=tr('Paste')))
+            return
         self.viewport.set_active_tool(PasteTool())
         for action in self._tool_actions.values():
             action.setChecked(False)
@@ -12019,9 +12025,10 @@ class MainWindow(QMainWindow):
             if payload is not None:
                 prior_doc = self._doc
                 prior_names = {v.name for v in self.viewport.scene.saved_views}
+                open_blank = self._doc_is_blank()
                 cmd = self._run_import(
                     lambda scene: skp_format.apply_payload(scene, payload,
-                                                           progress=cb),
+                        progress=cb, activate_sections=open_blank),
                     dlg, tr("Import SKP failed"))
                 if cmd is None:
                     return False

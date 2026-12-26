@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "Klik sudut pertama persegi panjang peregangan.",
+ "Click the opposite corner to finish the rectangle.": "Klik sudut yang berseberangan untuk menyelesaikan persegi panjang.",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "{n} titik sudut dipilih. Klik titik dasar pemindahan; X/Y/Z mengunci salah satu sumbu.",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "Titik dasar ditetapkan. Pindahkan sepanjang sumbu; X/Y/Z menguncinya. Klik atau ketik jarak.",
  "Terrain from Scratch": "Medan dari Nol",
  "Deform Terrain": "Ubah Bentuk Medan",
  "Push the ground up or down at a point, smoothly out to a radius. Type the radius first.": "Menaikkan atau menurunkan tanah di satu titik, halus hingga radius. Ketik radius terlebih dahulu.",

@@ -1596,6 +1596,8 @@ class RenderMixin:
         # lit tone) — the previous 0.80..1.0 read as "unshaded"/wrong
         # colour next to a reference render of the same building.
         d = abs(QVector3D.dotProduct(normal.normalized(), self._LIGHT))
+        if not math.isfinite(d):
+            return 0.84375  # overflowed or invalid preview normal
         return round((0.62 + 0.38 * d) * 32.0) / 32.0
 
     def _shaded_color(self, base, normal):

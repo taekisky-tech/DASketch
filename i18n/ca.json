@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "Clic a la primera cantonada del rectangle d'estirament.",
+ "Click the opposite corner to finish the rectangle.": "Clic a la cantonada oposada per completar el rectangle.",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "{n} vèrtexs seleccionats. Clic al punt base del desplaçament; X/Y/Z fixa un eix.",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "Punt base definit. Mou al llarg d'un eix; X/Y/Z el fixa. Fes clic o tecleja una distància.",
  "Terrain from Scratch": "Terreny des de zero",
  "Deform Terrain": "Deforma el terreny",
  "Push the ground up or down at a point, smoothly out to a radius. Type the radius first.": "Puja o baixa el terreny en un punt, suaument fins a un radi. Tecleja primer el radi.",

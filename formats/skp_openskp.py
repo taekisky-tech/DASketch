@@ -2467,6 +2467,11 @@ def _adapt_inner(model, name: str, skp_path=None, *, consume=False):
         payload["layers"] = file_layers
     if getattr(model, "layer_folders", None):
         payload["layer_folders"] = [dict(f) for f in model.layer_folders]
+    from formats.skp_sections import classic_sections, read_vff_sections
+    sections = (read_vff_sections(skp_path) if skp_path and not legacy_era
+                else None) or classic_sections(model)
+    if sections:
+        payload["sections"] = sections
     # The file's saved scenes (camera + hidden layers + the entities they
     # hide), inches → metres.
     scenes = []

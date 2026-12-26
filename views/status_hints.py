@@ -22,6 +22,12 @@ HINTS: dict = {
               "Click the next corner; double-click, Enter or the first corner closes. Backspace = back, Esc = drop."),
     "change_axes": ("Click the new origin.",
                     "Click the red direction, then the green one."),
+    "area_stretch": {
+        "idle": "Click the first corner of the stretch rectangle.",
+        "rectangle": "Click the opposite corner to finish the rectangle.",
+        "base": "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.",
+        "move": "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.",
+    },
     "scale_manager": "Type the X, Y, Z scale in the window; Enter or leaving the field applies it.",
     "outer_shell": ("Click a solid group or component (1).",
                     "Click another solid (2) — and more to add them."),
@@ -153,6 +159,10 @@ NAV_HINTS: dict = {
 def phase_of(key: str, tool) -> str:
     """Which step the tool is in: ``idle``, ``started``, or a tool-specific
     phase (the arc's ``end`` / ``bulge``, the fillet's ``sizing``)."""
+    if key == "area_stretch":
+        if getattr(tool, "chosen", None):
+            return "move" if getattr(tool, "base", None) is not None else "base"
+        return "rectangle" if getattr(tool, "a", None) is not None else "idle"
     if key == "arc":
         if getattr(tool, "end_point", None) is not None:
             return "bulge"
@@ -223,6 +233,8 @@ def hint_for(key: str | None, tool, nav_mode: str | None = None,
     if isinstance(entry, str):
         return _with_alt(tr(entry), key, tool, linear_mode)
     phase = phase_of(key, tool)
+    if key == "area_stretch" and phase == "base":
+        return _with_alt(tr(entry["base"], n=len(tool.chosen)), key, tool, linear_mode)
     if isinstance(entry, dict):
         return _with_alt(tr(entry.get(phase) or entry.get("idle") or ""),
                          key, tool, linear_mode)

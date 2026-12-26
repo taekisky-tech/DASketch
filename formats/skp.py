@@ -149,7 +149,8 @@ def parse_skp(path, progress=None) -> dict:
     raise NeedsConverter(path, fmt, str(error or "")) from error
 
 
-def apply_payload(scene, payload, progress=None, *, consume: bool | None = None) -> str:
+def apply_payload(scene, payload, progress=None, *, consume: bool | None = None,
+                  activate_sections: bool | None = None) -> str:
     """Add a parsed payload's geometry to ``scene`` as reference groups (an
     isolated ``Mesh`` per group, like the big-DAE import). Runs the same
     clean-up the DAE reference import does — coplanar fusion (merges the raw
@@ -187,7 +188,8 @@ def apply_payload(scene, payload, progress=None, *, consume: bool | None = None)
     try:
         if consume is None:
             consume = payload.get("_consume_geometry", False)
-        return _apply_payload_inner(scene, payload, progress, consume=consume)
+        return _apply_payload_inner(scene, payload, progress, consume=consume,
+                                    activate_sections=activate_sections)
     finally:
         if _gc_was_enabled:
             gc.enable()
@@ -422,19 +424,24 @@ def _scene_hidden_objects(entity_ids, by_skp_id, saves=None):
     return uids or None
 
 
-def _apply_payload_inner(scene, payload, progress=None, *, consume=False) -> str:
+def _apply_payload_inner(scene, payload, progress=None, *, consume=False,
+                         activate_sections=None) -> str:
     import time
     from PySide6.QtGui import QVector3D
     from core.group import Group
     from core import openings
     from core.i18n import tr
     from core.mesh import PAINT_KEYS, Mesh
+    from core.section import SectionPlane, next_symbol
     from formats import skp_enscape
     from formats.dae import _add_fused
     from formats.fuse import fuse_coplanar_loops, soften_smooth_edges
 
     groups = payload.get("groups", []) or []
     protos = payload.get("protos", []) or []
+    empty_section_context = not (scene.section_planes or scene.section_boxes
+                                 or scene.groups or scene.mesh.edges
+                                 or scene.mesh.faces)
     remaining = {}
     if consume:
         for parts in (groups, protos):
@@ -869,6 +876,29 @@ def _apply_payload_inner(scene, payload, progress=None, *, consume=False) -> str
         wrapper.adopt(kids)
         scene.groups.append(wrapper)
 
+    # Keep section planes as editable viewport objects; importing into an
+    # existing drawing must not replace its active cut behind the user's back.
+    section_payload = payload.get("sections") or {}
+    section_ids = {}
+    for record in section_payload.get("planes", ()):
+        sp = SectionPlane(QVector3D(*record["point"]),
+                          QVector3D(*record["normal"]),
+                          name=record.get("name") or "",
+                          symbol=record.get("symbol") or next_symbol(scene.section_planes),
+                          hidden=record.get("hidden", False))
+        if not sp.name:
+            sp.name = tr("Section {symbol}", symbol=sp.symbol)
+        scene.section_planes.append(sp)
+        if record.get("id") is not None:
+            section_ids[record["id"]] = sp
+    if activate_sections is None:
+        activate_sections = empty_section_context
+    if activate_sections and section_payload.get("active") in section_ids:
+        scene.set_active_section(section_ids[section_payload["active"]])
+
+    if section_ids:
+        scene.bump_sections()
+
     # The file's saved scenes become saved views (camera + hidden layers +
     # hidden objects); a view whose name already exists is left alone
     # (re-import). After the groups, which the hidden objects name.
@@ -888,6 +918,16 @@ def _apply_payload_inner(scene, payload, progress=None, *, consume=False) -> str
             view.hidden_objects = _scene_hidden_objects(
                 raw.get("hidden_entities"), by_skp_id,
                 raw.get("saves_hidden_objects"))
+            stored_cuts = section_payload.get("scenes", {})
+            if raw["name"] in stored_cuts:
+                ids = stored_cuts[raw["name"]]
+                # Ignore unhandled section IDs from a nested group rather
+                # than accidentally turning their local cut into a global cut.
+                active = next((section_ids[i] for i in ids if i in section_ids), None)
+                if active is not None or not ids:
+                    view.section = {"active": active.uid if active else None,
+                                    "planes_shown": scene.show_section_planes,
+                                    "cuts_shown": scene.show_section_cuts}
             scene.saved_views.append(view)
             existing.add(raw["name"])
     if consume:

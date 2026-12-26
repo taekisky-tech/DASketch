@@ -224,6 +224,8 @@ def plan(pos, edges, flags, curves, layers, layer_names, rings, sizes,
     corners = inverse[rings] if len(rings) else np.empty(0, np.int64)
     sizes = np.asarray(sizes, dtype=np.int64)
     counts = np.asarray(counts, dtype=np.int64)
+    # Match Mesh.add_faces_welded when formerly distinct adjacent corners weld.
+    corners, sizes = _mesh.rings_without_repeats(corners, sizes)
     ef_start = np.zeros(ne1 + 1, dtype=np.int64)
     ef_face = np.empty(0, dtype=np.int64)
     all_edges = e_ab

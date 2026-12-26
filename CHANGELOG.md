@@ -14,6 +14,15 @@
 - DA Studio linked drawing/IGZ persistence, existing window reuse, millimetre units and CAD linear annotations.
 - Single action full sync with separate selective sync; height metadata and Help update status.
 
+## [1.3.7] - 2026-12-26
+
+- 치수선 이동 및 자유 끝점 편집을 복원하고, 지도 정렬 중 치수로 인해 그룹이 이동한 채 실행 취소할 수 없던 문제 수정.
+- 부착형 문·창 복사/붙여넣기의 방향과 개구부 위치·깊이 수정.
+- SKP 단면과 저장 장면을 복원하며 기존 활성 단면, 실행 취소 및 IGZ 저장 상태를 보호.
+- 지연 로드 메시의 중복 꼭짓점 처리 일치 및 렌더 미리보기 수치 예외 방어.
+- 영역 늘리기 단계별 상태 안내, 24개 언어 번역 및 DA Studio 두 버튼의 설명 보완.
+- DA Studio 0.2.5 엔진과 기존 DAcad 연동 유지; 정식 채널 및 보안 정책 변경 없음.
+
 ## [1.3.3] - 2026-12-24
 
 - DA Studio host-only patch: authenticated protocol-1 DAcad 1.7.2 through 1.7.x peers; same registered process executable, signed independent engine unchanged.

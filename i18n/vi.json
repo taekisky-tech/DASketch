@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "Bấm vào góc đầu tiên của hình chữ nhật chọn vùng kéo giãn.",
+ "Click the opposite corner to finish the rectangle.": "Bấm vào góc đối diện để hoàn tất hình chữ nhật.",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "Đã chọn {n} đỉnh. Bấm vào điểm gốc di chuyển; X/Y/Z khóa một trục tọa độ.",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "Đã đặt điểm gốc. Di chuyển dọc theo trục; X/Y/Z khóa trục đó. Bấm hoặc nhập khoảng cách.",
  "Terrain from Scratch": "Địa hình từ đầu",
  "Deform Terrain": "Biến dạng địa hình",
  "Push the ground up or down at a point, smoothly out to a radius. Type the radius first.": "Nâng hoặc hạ mặt đất tại một điểm, mượt dần đến một bán kính. Nhập bán kính trước.",

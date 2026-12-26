@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "Clic en la primera esquina del rectángulo de estiramiento.",
+ "Click the opposite corner to finish the rectangle.": "Clic en la esquina opuesta para completar el rectángulo.",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "{n} vértices seleccionados. Clic en el punto base del desplazamiento; X/Y/Z fija un eje.",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "Punto base fijado. Mueve a lo largo de un eje; X/Y/Z lo fija. Haz clic o teclea una distancia.",
  "Terrain from Scratch": "Terreno desde cero",
  "Deform Terrain": "Deformar terreno",
  "Push the ground up or down at a point, smoothly out to a radius. Type the radius first.": "Sube o baja el terreno en un punto, suavemente hasta un radio. Teclea antes el radio.",

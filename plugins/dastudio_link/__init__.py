@@ -65,8 +65,12 @@ def setup(app, get_cli=locate_cli):
  else:window.addToolBar(Qt.TopToolBarArea,toolbar)
  toolbar.show();window._dastudio_toolbar=toolbar
  action=QAction("DAcad 3D 변환",window);toolbar.addAction(decorate(action,"convert"))
- refresh=QAction("DAcad 연결 확인",window);toolbar.addAction(decorate(refresh,"check"))
- complex_action=QAction("기존 도면 3D 미리보기",window);toolbar.addAction(decorate(complex_action,"preview"))
+ refresh=QAction("DAcad 연결 확인",window)
+ refresh.setStatusTip("설치된 DAcad의 연결 가능 여부와 버전을 확인합니다.")
+ toolbar.addAction(decorate(refresh,"check",refresh.text()+"\n"+refresh.statusTip()))
+ complex_action=QAction("기존 도면 3D 미리보기",window)
+ complex_action.setStatusTip("기존 DWG/DXF 도면의 벽체·문·창을 분석하고 3D 변환 전 검토합니다.")
+ toolbar.addAction(decorate(complex_action,"preview",complex_action.text()+"\n"+complex_action.statusTip()))
  live_action=QAction("DA Studio 연결",window);toolbar.addAction(decorate(live_action,"link"))
  help_menu=getattr(window,'_dastudio_help_menu',None)
  if help_menu is not None:

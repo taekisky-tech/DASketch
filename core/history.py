@@ -5874,6 +5874,7 @@ class SnapshotImport(Command):
     # back where it was.
     _TRACKED = (
         ("groups", "added_groups", "removed_groups"),
+        ("section_planes", "added_section_planes", "removed_section_planes"),
         ("layers", "added_layers", "removed_layers"),
         ("saved_views", "added_views", "removed_views"),
         ("dimensions", "added_dims", "removed_dims"),
@@ -5897,6 +5898,8 @@ class SnapshotImport(Command):
         self.after: Optional[dict] = None
         self._folder_parents_before = None
         self._folder_parents_after = None
+        self._section_flags_before = []
+        self._section_flags_after = []
         for _, added, removed in self._TRACKED:
             setattr(self, added, [])
             setattr(self, removed, [])
@@ -5917,6 +5920,7 @@ class SnapshotImport(Command):
     def changed(self) -> bool:
         """Whether the run did anything undo would have to revert."""
         return (self.before != self.after
+                or self._section_flags_before != self._section_flags_after
                 or bool(self.content_edits)
                 or any(self.group_edits)
                 or self._folder_parents_before != self._folder_parents_after
@@ -5973,6 +5977,7 @@ class SnapshotImport(Command):
             last_step = self._last_step()
             lists_before = {name: list(getattr(scene, name))
                             for name, _, _ in self._TRACKED}
+            self._section_flags_before = [(sp, sp.active) for sp in scene.section_planes]
             content_before = self._content_before(scene)
             self._folder_parents_before = dict(scene.folder_parents)
             self.before = (m.capture_state() if _rollback_snapshot is None
@@ -5990,12 +5995,16 @@ class SnapshotImport(Command):
                     getattr(scene, name)[:] = items
                 # …and what it changed INSIDE them: a layer it hid, a frame
                 # it rescaled before raising.
+                for sp, flag in self._section_flags_before:
+                    sp.active = flag
+                scene.bump_sections()
                 self.content_edits = self._content_edits(content_before)
                 self._put_content(scene, 2)
                 self.content_edits = []
                 scene.folder_parents = dict(self._folder_parents_before)
                 raise
             self.group_edits = self._group_edits(watch, last_step)
+            self._section_flags_after = [(sp, sp.active) for sp in scene.section_planes]
             self.after = m.capture_state()
             self._folder_parents_after = dict(scene.folder_parents)
             self.content_edits = self._content_edits(content_before)
@@ -6015,11 +6024,15 @@ class SnapshotImport(Command):
                 for _, x in getattr(self, removed):
                     if x in items:
                         items.remove(x)
-                    if name == "groups":
+                    if name in ("groups", "section_planes"):
                         scene.selection.discard(x)
                 for x in getattr(self, added):
                     if x not in items:
                         items.append(x)
+            for sp, flag in self._section_flags_after:
+                sp.active = flag
+            if self._section_flags_before != self._section_flags_after:
+                scene.bump_sections()
             self._put_content(scene, 3)
         scene.version += 1
 
@@ -6034,13 +6047,17 @@ class SnapshotImport(Command):
             for x in getattr(self, added):
                 if x in items:
                     items.remove(x)
-                if name == "groups":
+                if name in ("groups", "section_planes"):
                     scene.selection.discard(x)
             # Ascending order of the old index, so each insert lands where
             # the item was once the ones before it are back.
             for i, x in getattr(self, removed):
                 if x not in items:
                     items.insert(min(i, len(items)), x)
+        for sp, flag in self._section_flags_before:
+            sp.active = flag
+        if self._section_flags_before != self._section_flags_after:
+            scene.bump_sections()
         self._put_content(scene, 2)
         scene.version += 1
 
@@ -8177,14 +8194,16 @@ class StraightenModelCommand(Command):
         def vec(v):
             return m.mapVector(QVector3D(v))
 
+        # Capture live endpoints before their anchor vertices move.
+        dim_ends = [(d, d.end_points()) for d in scene.dimensions]
         for g in scene.groups:
             if g.xform is not None:          # instances compose — O(1)
                 g.xform = m * g.xform
             else:
                 self._transform_mesh(g.mesh, m, redo)
         self._transform_mesh(scene.mesh, m, redo)
-        for d in scene.dimensions:
-            d.set_ends([pt(p) for p in d.end_points()])
+        for d, ends in dim_ends:
+            d.set_ends([pt(p) for p in ends])
             d.offset = vec(d.offset)
         for t in scene.text_labels:
             t.anchor, t.offset = pt(t.anchor), vec(t.offset)

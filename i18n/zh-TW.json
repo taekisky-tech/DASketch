@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "點擊拉伸選取矩形的第一個角點。",
+ "Click the opposite corner to finish the rectangle.": "點擊對角以完成矩形選取。",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "已選取 {n} 個頂點。點擊移動基點；X/Y/Z 鎖定軸向。",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "已設定基點。沿軸移動；X/Y/Z 鎖定該軸。點擊或輸入距離。",
  "Terrain from Scratch": "從零建立地形",
  "Deform Terrain": "變形地形",
  "Push the ground up or down at a point, smoothly out to a radius. Type the radius first.": "在一點抬高或壓低地面，平滑過渡到半徑處。請先輸入半徑。",

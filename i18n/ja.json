@@ -1,4 +1,8 @@
 {
+ "Click the first corner of the stretch rectangle.": "ストレッチする範囲の矩形の最初の角をクリックします。",
+ "Click the opposite corner to finish the rectangle.": "対角の角をクリックして矩形を確定します。",
+ "{n} vertices selected. Click the move base point; X/Y/Z locks an axis.": "頂点を {n} 個選択しました。移動の基点をクリックします。X/Y/Z で軸を固定します。",
+ "Base point set. Move along an axis; X/Y/Z locks it. Click or type a distance.": "基点を設定しました。軸に沿って移動します。X/Y/Z で軸を固定し、クリックまたは距離を入力します。",
  "Terrain from Scratch": "地形を新規作成",
  "Deform Terrain": "地形を変形",
  "Push the ground up or down at a point, smoothly out to a radius. Type the radius first.": "ある点で地面を上げ下げし、半径まで滑らかにつなぎます。先に半径を入力します。",
